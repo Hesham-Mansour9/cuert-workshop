@@ -1462,6 +1462,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btnResetDefault').addEventListener('click', () => {
     openWarnModal('Reset to Default 5S Plan?', 'This will restore all 134 original items and their default 5S rack assignments, discarding unsaved local edits.', () => {
       state.items = JSON.parse(JSON.stringify(INITIAL_DATA.items));
+      state.locations = JSON.parse(JSON.stringify(INITIAL_DATA.locations));
       state.adminUnlocked = false;
       state.selectedLocation = null;
       saveState();
@@ -1519,13 +1520,19 @@ async function pullFromCloud(silent = false) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (Array.isArray(data.items) && data.items.length > 0) {
-      const rev = String(data.updatedAt || '') + '_' + data.items.length;
+      const teamsHash = data.locationTeams ? JSON.stringify(data.locationTeams) : '';
+      const rev = String(data.updatedAt || '') + '_' + data.items.length + '_' + teamsHash.length;
       if (rev !== lastCloudRev || !silent) {
         state.items = data.items;
+        if (data.locationTeams && typeof data.locationTeams === 'object') {
+          state.locations.forEach(l => {
+            if (data.locationTeams[l.code]) l.team = data.locationTeams[l.code];
+          });
+        }
         lastCloudRev = rev;
         _origSaveStateOnline();
         renderAll();
-        if (!silent) showToast(`☁️ Synced ${data.items.length} items from team sheet`);
+        if (!silent) showToast(`☁️ Synced ${data.items.length} items & shelf colors from team sheet`);
       }
       const meta = document.getElementById('cloudLastMeta');
       if (meta) {
@@ -1544,10 +1551,13 @@ async function pushToCloud() {
   isPushingCloud = true;
   updateCloudBadge('☁️ Saving...', true);
   try {
+    const locationTeams = {};
+    state.locations.forEach(l => { locationTeams[l.code] = l.team; });
     const payload = {
       updatedBy: cloudUser || 'Team Member',
       updatedAt: new Date().toISOString(),
-      items: state.items
+      items: state.items,
+      locationTeams
     };
     const res = await fetch(cloudUrl, {
       method: 'POST',
@@ -1556,7 +1566,7 @@ async function pushToCloud() {
     });
     if (res.ok) {
       const d = await res.json().catch(() => ({}));
-      lastCloudRev = String(d.updatedAt || payload.updatedAt) + '_' + state.items.length;
+      lastCloudRev = String(d.updatedAt || payload.updatedAt) + '_' + state.items.length + '_' + JSON.stringify(locationTeams).length;
       updateCloudBadge('☁️ Live Team Sync', true);
     }
   } catch (err) {
