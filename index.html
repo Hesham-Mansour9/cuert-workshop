@@ -113,6 +113,8 @@
           <span id="cloudDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
           <span id="cloudText">☁️ Cloud Sync: Local</span>
         </button>
+        <button id="btnUserProfile" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 transition" title="Set or change your name for edit history">👤 <span id="userProfileLabel">Set Name</span></button>
+        <button id="btnHistory" class="bg-slate-800 hover:bg-slate-700 text-amber-300 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 transition" title="View who edited what and when">🕒 History</button>
         <button id="btnShareLink" class="bg-sky-600 hover:bg-sky-500 text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold transition" title="Copy a shareable link with the latest workshop layout">🔗 Share Link</button>
 
         <button id="btnAddItem" class="bg-teal-600 hover:bg-teal-500 text-white px-3 py-1.5 rounded-lg text-xs font-semibold transition">+ Add Item</button>
@@ -550,6 +552,58 @@
     </div>
   </div>
 
+  
+  <!-- Name Identity Prompt Modal -->
+  <div id="nameModal" class="fixed inset-0 z-50 hidden bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200">
+      <div class="flex items-center gap-2 mb-2">
+        <span class="text-xl">👋</span>
+        <h3 class="text-base font-bold text-slate-900">Who is editing the workshop?</h3>
+      </div>
+      <p class="text-xs text-slate-600 mb-3">Enter your name so every move, edit, or shelf color change is logged in the team's Activity History.</p>
+      <form id="namePromptForm" class="space-y-3 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-800 mb-1">Your Name *</label>
+          <input id="promptNameInput" required type="text" placeholder="e.g. Hesham, Omar, Salma..." class="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500">
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-800 mb-1">Sub-Team (Optional)</label>
+          <select id="promptTeamSelect" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-900">
+            <option value="">— Select Sub-Team —</option>
+            <option value="BC">BC — Body &amp; Chassis</option>
+            <option value="EN">EN — Engine</option>
+            <option value="PT">PT — Power Transmission</option>
+            <option value="BR">BR — Brakes</option>
+            <option value="ST">ST — Steering</option>
+            <option value="GEN">GEN — Operations / General</option>
+          </select>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" id="btnNameSkip" class="px-3 py-2 rounded-lg border border-slate-300 text-slate-600 font-semibold hover:bg-slate-50">View Only</button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-semibold">Save My Name</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit History Modal -->
+  <div id="historyModal" class="fixed inset-0 z-50 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-slate-200">
+      <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">🕒 Workshop Edit History</h3>
+          <p class="text-xs text-slate-500">Live audit log synced with the <strong class="mono">Activity Log</strong> tab in your Google Sheet</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <input id="historySearch" type="text" placeholder="Filter by person or code..." class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg">
+          <button id="btnRefreshHistory" class="px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 hover:bg-slate-50">🔄 Refresh</button>
+          <button id="closeHistoryModal" class="text-slate-400 hover:text-slate-700 text-lg font-bold px-2">&times;</button>
+        </div>
+      </div>
+      <div id="historyList" class="flex-1 overflow-y-auto divide-y divide-slate-100 p-2"></div>
+    </div>
+  </div>
+
   <!-- Hidden Print-Only Container -->
   <div id="print-labels-area"></div>
 
@@ -690,7 +744,9 @@ function attemptReassign(itemId, targetCode) {
 function executeReassign(itemId, targetCode) {
   const item = state.items.find(it => it.id === itemId);
   if (!item) return;
+  const prevLoc = item.location || 'UNASSIGNED';
   item.location = targetCode;
+  recordAuditLog('MOVE', `Moved "${item.en}" (${prevLoc} → ${targetCode})`);
   state.selectedItemId = itemId;
   if (targetCode !== 'UNASSIGNED') {
     state.selectedLocation = targetCode;
@@ -1154,8 +1210,10 @@ function saveItemFromForm(e) {
     if (editId) {
       const idx = state.items.findIndex(i => i.id === Number(editId));
       if (idx >= 0) state.items[idx] = payload;
+      recordAuditLog('EDIT', `Edited "${payload.en}" (Loc: ${payload.location}, Qty: ${payload.qty}, Team: ${payload.team})`);
     } else {
       state.items.unshift(payload);
+      recordAuditLog('ADD', `Added "${payload.en}" → ${payload.location} (Qty: ${payload.qty}, Team: ${payload.team})`);
     }
     state.selectedLocation = payload.location;
     state.selectedItemId = payload.id;
@@ -1371,7 +1429,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const code = state.selectedLocation;
     const loc = state.locations.find(l => l.code === code);
     if (!loc) return;
+    const oldTeam = loc.team;
     loc.team = e.target.value;
+    recordAuditLog('COLOR', `Changed ${code} shelf color: ${oldTeam} → ${loc.team}`);
     saveState(true);
     renderAll();
     const lbl = (TEAM_META[loc.team] || TEAM_META.GEN).name;
@@ -1408,7 +1468,9 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('itemForm').addEventListener('submit', saveItemFromForm);
   document.getElementById('btnDeleteItem').addEventListener('click', () => {
     const id = Number(document.getElementById('editItemId').value);
+    const victim = state.items.find(i => i.id === id);
     state.items = state.items.filter(i => i.id !== id);
+    if (victim) recordAuditLog('DELETE', `Deleted "${victim.en}" (was in ${victim.location})`);
     document.getElementById('itemModal').classList.add('hidden');
     saveState();
     renderAll();
@@ -1447,6 +1509,7 @@ document.addEventListener('DOMContentLoaded', () => {
       'This will clear every location assignment so all racks, shelves, bins, and benches start empty (0 assigned). You can still restore the recommended 5S layout anytime by clicking "Default 5S".',
       () => {
         state.items.forEach(it => { it.location = 'UNASSIGNED'; });
+        recordAuditLog('RESET', `Unassigned all ${state.items.length} items (cleared shelves)`);
         state.selectedLocation = null;
         state.selectedItemId = null;
         saveState();
@@ -1463,6 +1526,7 @@ document.addEventListener('DOMContentLoaded', () => {
     openWarnModal('Reset to Default 5S Plan?', 'This will restore all 134 original items and their default 5S rack assignments, discarding unsaved local edits.', () => {
       state.items = JSON.parse(JSON.stringify(INITIAL_DATA.items));
       state.locations = JSON.parse(JSON.stringify(INITIAL_DATA.locations));
+      recordAuditLog('RESET', 'Restored Default 5S workshop plan & shelf colors');
       state.adminUnlocked = false;
       state.selectedLocation = null;
       saveState();
@@ -1534,6 +1598,10 @@ async function pullFromCloud(silent = false) {
             if (data.locationTeams[l.code]) l.team = data.locationTeams[l.code];
           });
         }
+        if (Array.isArray(data.history)) {
+          auditHistory = data.history;
+          saveLocalHistory();
+        }
         lastCloudRev = rev;
         _origSaveStateOnline();
         renderAll();
@@ -1558,12 +1626,15 @@ async function pushToCloud(teamsOnly = false) {
   try {
     const locationTeams = {};
     state.locations.forEach(l => { locationTeams[l.code] = l.team; });
+    const logToSend = pendingLogEntry;
+    pendingLogEntry = null;
     const payload = {
       action: teamsOnly ? 'saveTeams' : 'saveAll',
-      updatedBy: cloudUser || 'Team Member',
+      updatedBy: hasRealUserName() ? cloudUser : 'Anonymous',
       updatedAt: new Date().toISOString(),
       items: teamsOnly ? undefined : state.items,
-      locationTeams
+      locationTeams,
+      logEntry: logToSend
     };
     const res = await fetch(cloudUrl, {
       method: 'POST',
@@ -1697,6 +1768,141 @@ window.addEventListener('load', () => {
       const shareUrl = buildShareUrl();
       copyTextFallback(shareUrl).then(() => showToast('🔗 Copied shareable snapshot link! Send it on WhatsApp/Slack.'));
     }
+  });
+});
+
+
+// --- AUDIT HISTORY & USER NAME PROMPT ---
+const HISTORY_KEY = 'cuert_5s_history_v1';
+let auditHistory = [];
+let pendingLogEntry = null;
+
+function loadLocalHistory() {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (raw) auditHistory = JSON.parse(raw);
+  } catch (e) {}
+}
+
+function saveLocalHistory() {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(auditHistory.slice(0, 150)));
+  } catch (e) {}
+}
+
+function hasRealUserName() {
+  return !!(cloudUser && cloudUser.trim() && cloudUser.trim() !== 'Team Member');
+}
+
+function updateUserProfileBadge() {
+  const lbl = document.getElementById('userProfileLabel');
+  if (lbl) lbl.textContent = hasRealUserName() ? cloudUser : 'Set Name';
+}
+
+function openNameModal(force = false) {
+  const inp = document.getElementById('promptNameInput');
+  if (inp) inp.value = hasRealUserName() ? cloudUser.replace(/\s*\([^)]*\)\s*$/, '') : '';
+  document.getElementById('nameModal').classList.remove('hidden');
+  setTimeout(() => { if (inp) inp.focus(); }, 60);
+}
+
+function recordAuditLog(action, details) {
+  const entry = {
+    timestamp: new Date().toISOString(),
+    user: hasRealUserName() ? cloudUser : 'Anonymous',
+    action: action,
+    details: details
+  };
+  pendingLogEntry = entry;
+  auditHistory.unshift(entry);
+  if (auditHistory.length > 150) auditHistory.length = 150;
+  saveLocalHistory();
+  if (!hasRealUserName()) {
+    openNameModal(false);
+  }
+}
+
+function formatLogTime(iso) {
+  try {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso || '');
+    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  } catch (e) { return String(iso || ''); }
+}
+
+function renderHistoryModal() {
+  const list = document.getElementById('historyList');
+  const q = (document.getElementById('historySearch')?.value || '').trim().toLowerCase();
+  const rows = auditHistory.filter(h => {
+    if (!q) return true;
+    return `${h.user} ${h.action} ${h.details} ${h.timestamp}`.toLowerCase().includes(q);
+  });
+  if (!rows.length) {
+    list.innerHTML = '<div class="p-8 text-center text-xs text-slate-400">No edit history recorded yet.</div>';
+    return;
+  }
+  const badgeColors = {
+    MOVE: 'bg-teal-100 text-teal-800',
+    ADD: 'bg-emerald-100 text-emerald-800',
+    EDIT: 'bg-sky-100 text-sky-800',
+    DELETE: 'bg-rose-100 text-rose-800',
+    COLOR: 'bg-amber-100 text-amber-800',
+    RESET: 'bg-slate-200 text-slate-800'
+  };
+  list.innerHTML = rows.map(h => `
+    <div class="p-2.5 flex items-start justify-between gap-3 text-xs hover:bg-slate-50">
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="px-1.5 py-0.5 rounded font-bold text-[10px] mono ${badgeColors[h.action] || 'bg-slate-100 text-slate-700'}">${escapeHtml(h.action || 'EDIT')}</span>
+          <strong class="text-slate-900">👤 ${escapeHtml(h.user || 'Team')}</strong>
+          <span class="text-slate-600">${escapeHtml(h.details || '')}</span>
+        </div>
+      </div>
+      <span class="mono text-[10px] text-slate-400 shrink-0">${escapeHtml(formatLogTime(h.timestamp))}</span>
+    </div>
+  `).join('');
+}
+
+window.addEventListener('load', () => {
+  loadLocalHistory();
+  updateUserProfileBadge();
+
+  // Pop up Name prompt automatically if user hasn't set their name yet!
+  if (!hasRealUserName()) {
+    setTimeout(() => openNameModal(false), 450);
+  }
+
+  document.getElementById('btnUserProfile').addEventListener('click', () => openNameModal(false));
+  document.getElementById('btnNameSkip').addEventListener('click', () => {
+    document.getElementById('nameModal').classList.add('hidden');
+  });
+  document.getElementById('namePromptForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const rawName = document.getElementById('promptNameInput').value.trim();
+    const team = document.getElementById('promptTeamSelect').value;
+    if (!rawName) return;
+    cloudUser = team ? `${rawName} (${team})` : rawName;
+    try { localStorage.setItem(CLOUD_USER_KEY, cloudUser); } catch (err) {}
+    updateUserProfileBadge();
+    document.getElementById('nameModal').classList.add('hidden');
+    showToast(`👋 Editing as ${cloudUser}`);
+  });
+
+  document.getElementById('btnHistory').addEventListener('click', async () => {
+    renderHistoryModal();
+    document.getElementById('historyModal').classList.remove('hidden');
+    if (cloudUrl) {
+      await pullFromCloud(true);
+      renderHistoryModal();
+    }
+  });
+  document.getElementById('closeHistoryModal').addEventListener('click', () => {
+    document.getElementById('historyModal').classList.add('hidden');
+  });
+  document.getElementById('historySearch').addEventListener('input', renderHistoryModal);
+  document.getElementById('btnRefreshHistory').addEventListener('click', async () => {
+    await pullFromCloud(false);
+    renderHistoryModal();
   });
 });
 
