@@ -1,0 +1,1631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CUERT 5S Workshop Inventory &amp; Rack Manager</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+  :root {
+    --font-sans: 'Inter', 'Cairo', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  body {
+    font-family: var(--font-sans);
+    background-color: #F8FAFC;
+    color: #0F172A;
+  }
+  .mono { font-family: var(--font-mono); }
+  .ar { font-family: 'Cairo', 'Inter', sans-serif; }
+  .locked-hatch {
+    background-image: repeating-linear-gradient(
+      45deg,
+      #E2E8F0,
+      #E2E8F0 6px,
+      #CBD5E1 6px,
+      #CBD5E1 12px
+    );
+  }
+  .loc-tile {
+    transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+    cursor: pointer;
+    user-select: none;
+  }
+  .loc-tile:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.10);
+  }
+  .loc-tile.selected {
+    outline: 3px solid #0F766E;
+    outline-offset: 1px;
+    box-shadow: 0 0 0 5px rgba(15, 118, 110, 0.22);
+    z-index: 10;
+  }
+  .loc-tile.pulse-highlight {
+    animation: pulseGlow 1.1s ease-in-out 2;
+  }
+  @keyframes pulseGlow {
+    0%, 100% { box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.35); }
+    50% { box-shadow: 0 0 0 10px rgba(20, 184, 166, 0.55); transform: scale(1.02); }
+  }
+  .loc-tile.drag-over {
+    outline: 3px dashed #0284C7;
+    background-color: #E0F2FE !important;
+    transform: scale(1.02);
+  }
+  .item-row.active-item {
+    background-color: #F0FDFA !important;
+    border-left: 4px solid #0F766E;
+  }
+  .b-grid-cell {
+    height: 11px;
+    border-radius: 2px;
+    background: #2563EB;
+    opacity: 0.85;
+  }
+  /* Print-only 5S shelf labels */
+  #print-labels-area { display: none; }
+  @media print {
+    body > *:not(#print-labels-area) { display: none !important; }
+    #print-labels-area {
+      display: grid !important;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      padding: 10px;
+      background: #fff;
+    }
+    .print-label-card {
+      border: 2px solid #0F172A;
+      border-radius: 6px;
+      padding: 10px;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+  }
+</style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Navigation Header -->
+  <header class="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
+    <div class="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-teal-600 flex items-center justify-center font-bold mono text-sm tracking-tight shadow">5S</div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold leading-tight tracking-tight">CUERT Workshop 5S Inventory Manager <span class="text-xs font-normal text-sky-400">Online Team</span></h1>
+          <p class="text-xs text-slate-300">Interactive Coded Rack Map · Capacity Validation · Bilingual EN/AR</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Admin Unlock Toggle -->
+        <label class="inline-flex items-center gap-2 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer border border-slate-700" title="Temporarily unlock reserved C1 cabinet and D2-1 key drawer">
+          <input type="checkbox" id="adminUnlockToggle" class="accent-amber-500 w-3.5 h-3.5 rounded">
+          <span id="adminUnlockLabel" class="text-amber-300">🔒 C1 &amp; D2-1 Locked</span>
+        </label>
+
+        
+        <button id="btnCloudSync" class="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sky-300 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition" title="Connect to a shared Google Sheet for live team sync">
+          <span id="cloudDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span id="cloudText">☁️ Cloud Sync: Local</span>
+        </button>
+        <button id="btnShareLink" class="bg-sky-600 hover:bg-sky-500 text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold transition" title="Copy a shareable link with the latest workshop layout">🔗 Share Link</button>
+
+        <button id="btnAddItem" class="bg-teal-600 hover:bg-teal-500 text-white px-3 py-1.5 rounded-lg text-xs font-semibold transition">+ Add Item</button>
+        <button id="btnPrintLabels" class="bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 transition">🏷️ Shelf Labels</button>
+
+        <div class="relative inline-flex items-center gap-1">
+          <button id="btnExportMenu" class="bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 transition">⬇️ Export / Import</button>
+        </div>
+        <button id="btnUnassignAll" class="bg-slate-800 hover:bg-amber-700 text-amber-300 hover:text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 transition" title="Clear all shelf assignments so you can place every item from scratch">🧹 Unassign All</button>
+        <button id="btnResetDefault" class="bg-slate-800 hover:bg-rose-900/70 text-slate-300 hover:text-white px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-700 transition" title="Restore all 134 items to the recommended 5S plan">↺ Default 5S</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- KPI Summary Strip -->
+  <div class="bg-white border-b border-slate-200">
+    <div class="max-w-[1600px] mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-4 text-xs">
+      <div class="flex flex-wrap items-center gap-4 sm:gap-6">
+        <div><span class="text-slate-500">Total Items:</span> <strong id="kpiTotal" class="mono text-slate-900 text-sm">134</strong></div>
+        <div><span class="text-slate-500">Zone 1 Ready:</span> <strong id="kpiReady" class="mono text-emerald-700 text-sm">2</strong></div>
+        <div><span class="text-slate-500">Zone 2 Repair/Insp:</span> <strong id="kpiRepair" class="mono text-amber-700 text-sm">132</strong></div>
+        <div><span class="text-slate-500">Overfill / Weight Alerts:</span> <strong id="kpiAlerts" class="mono text-emerald-700 text-sm">0</strong></div>
+        <button id="btnFilterUnassigned" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-amber-100 border border-slate-200 transition" title="Click to filter unassigned items"><span class="text-slate-600">Unassigned:</span> <strong id="kpiUnassigned" class="mono text-slate-900 text-sm">0</strong></button>
+      </div>
+      <!-- Team Color Legend -->
+      <div class="flex flex-wrap items-center gap-2.5">
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-yellow-500"></span><strong>BC</strong></span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-orange-600"></span><strong>EN</strong></span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-red-600"></span><strong>PT</strong></span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-blue-600"></span><strong>BR</strong></span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-600"></span><strong>ST</strong></span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-slate-500"></span><strong>GEN</strong></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Workspace Split Layout -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto px-4 py-4 grid grid-cols-1 xl:grid-cols-12 gap-4">
+
+    <!-- LEFT / TOP COLUMN (7 cols on XL): Interactive Workshop Visual Map & Inspector -->
+    <section class="xl:col-span-7 flex flex-col gap-4">
+
+      <!-- Map Card -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">Interactive Workshop Map &amp; Rack Elevation</h2>
+            <p class="text-xs text-slate-500">Click any shelf/bin to inspect or filter · Drag any item row directly onto a shelf to reassign</p>
+          </div>
+          <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium" role="tablist">
+            <button data-maptab="all" class="map-tab px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm">All Zones</button>
+            <button data-maptab="racks" class="map-tab px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900">Racks R1–R4</button>
+            <button data-maptab="benches" class="map-tab px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900">Wall &amp; Benches</button>
+          </div>
+        </div>
+
+        <!-- RIGHT WALL RACKS (C1 + R4 + R3 + R2 + Pillar + R1) -->
+        <div id="mapSectionRacks" class="mb-4">
+          <div class="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
+            <span>Right Wall Storage Racks (Back → Front: C1 · R4 · R3 · R2 · Pillar · R1)</span>
+            <span class="mono text-slate-400">W1 Window above C1 · FE beside R1-1</span>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+            <!-- C1 Locked Cabinet + W1 -->
+            <div class="flex flex-col gap-2">
+              <div class="border border-dashed border-slate-300 bg-slate-50 rounded-lg py-6 text-center text-[11px] mono text-slate-400">
+                W1 Window
+              </div>
+              <div id="slot-C1" class="loc-tile rounded-lg border p-2.5 min-h-[124px] flex flex-col justify-between" data-code="C1"></div>
+            </div>
+
+            <!-- R4 -->
+            <div class="flex flex-col gap-1">
+              <div class="text-center text-xs font-bold text-slate-800 pb-0.5 border-b-2 border-slate-800">R4 <span class="text-[10px] font-normal text-slate-500">EN·BR·ST</span></div>
+              <div id="rack-R4" class="flex flex-col gap-1"></div>
+            </div>
+
+            <!-- R3 -->
+            <div class="flex flex-col gap-1">
+              <div class="text-center text-xs font-bold text-slate-800 pb-0.5 border-b-2 border-slate-800">R3 <span class="text-[10px] font-normal text-slate-500">PT·BC</span></div>
+              <div id="rack-R3" class="flex flex-col gap-1"></div>
+            </div>
+
+            <!-- R2 (shorter rack) -->
+            <div class="flex flex-col gap-1">
+              <div class="text-center text-xs font-bold text-slate-800 pb-0.5 border-b-2 border-slate-800">R2 <span class="text-[10px] font-normal text-slate-500">Mixed+F</span></div>
+              <div id="rack-R2" class="flex flex-col gap-1"></div>
+            </div>
+
+            <!-- R1 -->
+            <div class="flex flex-col gap-1">
+              <div class="text-center text-xs font-bold text-slate-800 pb-0.5 border-b-2 border-slate-800">R1 <span class="text-[10px] font-normal text-slate-500">GEN</span></div>
+              <div id="rack-R1" class="flex flex-col gap-1"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- LEFT & BACK WALL + WORKBENCHES -->
+        <div id="mapSectionBenches" class="pt-3 border-t border-slate-200">
+          <div class="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
+            <span>Left Wall, Back Wall &amp; Workbenches (FE · R5 · PEGBOARD · B1-B4 · WS2 · W2 · WS1)</span>
+            <span class="mono text-teal-700">Outlets: O6 · O5 · O4 · O3 · O2 · O1</span>
+          </div>
+
+          <!-- Upper Wall Row -->
+          <div class="grid grid-cols-2 sm:grid-cols-6 gap-2 mb-2">
+            <div class="rounded-lg border-2 border-red-300 bg-red-50 p-2 flex flex-col items-center justify-center text-center">
+              <span class="mono text-xs font-bold text-red-800">🧯 FE</span>
+              <span class="text-[10px] text-red-700">Fire Ext. (Keep Clear)</span>
+              <span class="mt-1 text-[10px] text-slate-500 mono">Fans: F4·F2·F1</span>
+            </div>
+            <div id="slot-R5" class="loc-tile rounded-lg border p-2" data-code="R5"></div>
+            <div id="slot-PEGBOARD" class="loc-tile rounded-lg border p-2 sm:col-span-2" data-code="PEGBOARD"></div>
+            <div class="flex flex-col gap-1.5 sm:col-span-2">
+              <div class="grid grid-cols-2 gap-1.5">
+                <div id="slot-WS2" class="loc-tile rounded-lg border p-1.5" data-code="WS2"></div>
+                <div id="slot-WS1" class="loc-tile rounded-lg border p-1.5" data-code="WS1"></div>
+              </div>
+              <div class="rounded-lg border border-blue-300 bg-blue-50/70 p-1.5">
+                <div class="flex items-center justify-between text-[10px] font-bold text-blue-900 mb-1 px-0.5">
+                  <span class="mono">B11–B46 Parts Bins (4×6)</span>
+                  <span class="text-blue-700 font-normal">Click or drop onto any bin</span>
+                </div>
+                <div id="binGrid" class="grid grid-cols-6 gap-1"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Workbenches + Under-Table Shelves + Drawers Row -->
+          <div class="grid grid-cols-1 sm:grid-cols-5 gap-2">
+            <!-- T5 + D2-1/D2-2 + TS5 -->
+            <div class="bg-slate-50 rounded-lg border border-slate-200 p-1.5 flex flex-col gap-1.5">
+              <div class="flex items-center justify-between text-[10px] mono text-slate-500 px-1"><span>Bench 5</span><span class="bg-teal-700 text-white px-1 rounded">O6</span></div>
+              <div id="slot-T5" class="loc-tile rounded border p-1.5" data-code="T5"></div>
+              <div class="grid grid-cols-2 gap-1">
+                <div class="flex flex-col gap-1">
+                  <div id="slot-D2-1" class="loc-tile rounded border p-1" data-code="D2-1"></div>
+                  <div id="slot-D2-2" class="loc-tile rounded border p-1" data-code="D2-2"></div>
+                </div>
+                <div id="slot-TS5" class="loc-tile rounded border p-1.5" data-code="TS5"></div>
+              </div>
+            </div>
+
+            <!-- T4 + D1-1..D1-3 + TS4 -->
+            <div class="bg-slate-50 rounded-lg border border-slate-200 p-1.5 flex flex-col gap-1.5">
+              <div class="flex items-center justify-between text-[10px] mono text-slate-500 px-1"><span>Bench 4</span><span class="bg-teal-700 text-white px-1 rounded">O5</span></div>
+              <div id="slot-T4" class="loc-tile rounded border p-1.5" data-code="T4"></div>
+              <div class="grid grid-cols-2 gap-1">
+                <div class="flex flex-col gap-1">
+                  <div id="slot-D1-1" class="loc-tile rounded border p-1" data-code="D1-1"></div>
+                  <div id="slot-D1-2" class="loc-tile rounded border p-1" data-code="D1-2"></div>
+                  <div id="slot-D1-3" class="loc-tile rounded border p-1" data-code="D1-3"></div>
+                </div>
+                <div id="slot-TS4" class="loc-tile rounded border p-1.5" data-code="TS4"></div>
+              </div>
+            </div>
+
+            <!-- T3 + TS3 -->
+            <div class="bg-slate-50 rounded-lg border border-slate-200 p-1.5 flex flex-col gap-1.5">
+              <div class="flex items-center justify-between text-[10px] mono text-slate-500 px-1"><span>Bench 3</span><span class="bg-teal-700 text-white px-1 rounded">O4</span></div>
+              <div id="slot-T3" class="loc-tile rounded border p-1.5" data-code="T3"></div>
+              <div id="slot-TS3" class="loc-tile rounded border p-1.5 flex-1" data-code="TS3"></div>
+            </div>
+
+            <!-- T2 + TS2 -->
+            <div class="bg-slate-50 rounded-lg border border-slate-200 p-1.5 flex flex-col gap-1.5">
+              <div class="flex items-center justify-between text-[10px] mono text-slate-500 px-1"><span>Bench 2 (W2)</span><span class="bg-teal-700 text-white px-1 rounded">O2·O3</span></div>
+              <div id="slot-T2" class="loc-tile rounded border p-1.5" data-code="T2"></div>
+              <div id="slot-TS2" class="loc-tile rounded border p-1.5 flex-1" data-code="TS2"></div>
+            </div>
+
+            <!-- T1 + TS1 -->
+            <div class="bg-slate-50 rounded-lg border border-slate-200 p-1.5 flex flex-col gap-1.5">
+              <div class="flex items-center justify-between text-[10px] mono text-slate-500 px-1"><span>Bench 1 (W1)</span><span class="bg-teal-700 text-white px-1 rounded">O1</span></div>
+              <div id="slot-T1" class="loc-tile rounded border p-1.5" data-code="T1"></div>
+              <div id="slot-TS1" class="loc-tile rounded border p-1.5 flex-1" data-code="TS1"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Selected Location Inspector Panel -->
+      <div id="inspectorPanel" class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+        <div class="flex flex-wrap items-start justify-between gap-2 mb-2">
+          <div>
+            <div class="flex items-center gap-2">
+              <span id="inspCode" class="mono text-base font-bold text-slate-900">Select a Location</span>
+              <span id="inspTeamBadge" class="text-[11px] font-bold px-2 py-0.5 rounded hidden"></span>
+              <span id="inspLockBadge" class="text-[11px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 hidden">LOCKED</span>
+            </div>
+            <p id="inspName" class="text-xs text-slate-500 mt-0.5">Click any shelf, drawer, workbench, or bin on the map to inspect capacity and assigned items.</p>
+          </div>
+          <button id="btnClearLocFilter" class="hidden text-xs font-semibold text-teal-700 hover:text-teal-900 bg-teal-50 px-2.5 py-1 rounded-lg border border-teal-200">Show All Locations</button>
+        </div>
+
+        <div id="inspDetails" class="hidden">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 my-3">
+            <div class="bg-slate-50 rounded-lg p-2.5 border border-slate-200">
+              <div class="flex justify-between text-xs font-medium mb-1">
+                <span class="text-slate-600">Slot Capacity</span>
+                <span id="inspCapText" class="mono font-bold">0 / 8 (0%)</span>
+              </div>
+              <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                <div id="inspCapBar" class="h-full rounded-full transition-all duration-300 bg-emerald-500" style="width:0%"></div>
+              </div>
+            </div>
+            <div class="bg-slate-50 rounded-lg p-2.5 border border-slate-200 flex items-center justify-between text-xs">
+              <div>
+                <div class="text-slate-500">Max Ergonomic Weight</div>
+                <div id="inspWeight" class="font-bold text-slate-900 mono mt-0.5">Medium</div>
+              </div>
+              <div id="inspAlertBadge" class="text-right"></div>
+            </div>
+          </div>
+          <p id="inspRationale" class="text-xs text-slate-600 bg-slate-50 border-l-4 border-teal-600 px-3 py-2 rounded-r-lg mb-2"></p>
+          <div id="inspItemsPreview" class="flex flex-wrap gap-1.5 mt-2"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN (5 cols on XL): Inventory Search, Filters & Smart Assignment List -->
+    <section class="xl:col-span-5 bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col max-h-[880px]">
+      <!-- Filter Controls -->
+      <div class="p-3.5 border-b border-slate-200 space-y-2.5">
+        <div class="flex items-center gap-2">
+          <input id="searchInput" type="text" placeholder="Search EN / ابحث بالعربي / Code (e.g. R4-1, بطارية)..." class="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500">
+          <select id="statusFilter" class="px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500">
+            <option value="ALL">All Statuses</option>
+            <option value="Zone 1 - Ready">Zone 1 - Ready</option>
+            <option value="Zone 2 - Repair / Inspection">Zone 2 - Repair / Insp.</option>
+          </select>
+        </div>
+
+        <!-- Team Filter Pills -->
+        <div id="teamFilterBar" class="flex flex-wrap items-center gap-1.5"></div>
+
+        <div class="flex items-center justify-between text-xs text-slate-500 pt-0.5">
+          <span>Showing <strong id="shownCount" class="mono text-slate-900">134</strong> of <strong id="totalCountSmall" class="mono">134</strong> items</span>
+          <span class="text-[11px] text-slate-400">Tip: Drag row → drop on any shelf</span>
+        </div>
+      </div>
+
+      <!-- Scrollable Inventory List -->
+      <div id="inventoryList" class="flex-1 overflow-y-auto divide-y divide-slate-100"></div>
+    </section>
+  </main>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden max-w-sm bg-slate-900 text-white text-xs font-medium px-4 py-3 rounded-xl shadow-xl border border-slate-700"></div>
+
+  <!-- Add / Edit Item Modal -->
+  <div id="itemModal" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between mb-4">
+        <h3 id="itemModalTitle" class="text-base font-bold text-slate-900">Add Inventory Item</h3>
+        <button id="closeItemModal" class="text-slate-400 hover:text-slate-700 text-lg font-bold px-2">&times;</button>
+      </div>
+      <form id="itemForm" class="space-y-3 text-xs">
+        <input type="hidden" id="editItemId">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Item Name (English) *</label>
+            <input id="fEn" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">الاسم (العربية)</label>
+            <input id="fAr" dir="rtl" class="w-full px-3 py-2 border border-slate-300 rounded-lg ar">
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Team</label>
+            <select id="fTeam" class="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white">
+              <option value="GEN">GEN (Gray)</option>
+              <option value="BC">BC (Yellow)</option>
+              <option value="EN">EN (Orange)</option>
+              <option value="PT">PT (Red)</option>
+              <option value="BR">BR (Blue)</option>
+              <option value="ST">ST (Green)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Quantity</label>
+            <input id="fQty" type="number" min="1" value="1" class="w-full px-2.5 py-2 border border-slate-300 rounded-lg">
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Slots Used</label>
+            <input id="fSlots" type="number" min="1" max="10" value="1" class="w-full px-2.5 py-2 border border-slate-300 rounded-lg">
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Location Code</label>
+            <select id="fLoc" class="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white mono"></select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Weight Class</label>
+            <select id="fWeight" class="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white">
+              <option value="Light">Light</option>
+              <option value="Medium">Medium</option>
+              <option value="Heavy">Heavy</option>
+              <option value="Hazardous">Hazardous</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Status</label>
+            <select id="fStatus" class="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white">
+              <option value="Zone 2 - Repair / Inspection">Zone 2 - Repair/Insp.</option>
+              <option value="Zone 1 - Ready">Zone 1 - Ready</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Placement / Safety Note</label>
+          <input id="fNote" class="w-full px-3 py-2 border border-slate-300 rounded-lg" placeholder="e.g., Store in spill tray">
+        </div>
+        <div class="flex items-center justify-between pt-3 border-t border-slate-200">
+          <button type="button" id="btnDeleteItem" class="hidden text-rose-600 hover:text-rose-800 font-semibold px-2 py-1">Delete Item</button>
+          <div class="flex gap-2 ml-auto">
+            <button type="button" id="cancelItemModal" class="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50">Cancel</button>
+            <button type="submit" class="px-4 py-2 rounded-lg bg-teal-600 text-white font-semibold hover:bg-teal-500">Save Item</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Capacity / Safety Warning Modal -->
+  <div id="warnModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border-2 border-amber-400">
+      <div class="flex items-center gap-2 text-amber-700 font-bold text-base mb-2">
+        <span>⚠️</span>
+        <span id="warnTitle">Capacity / Safety Alert</span>
+      </div>
+      <p id="warnMessage" class="text-xs text-slate-700 leading-relaxed mb-4"></p>
+      <div class="flex justify-end gap-2 text-xs">
+        <button id="warnCancel" class="px-3.5 py-2 rounded-lg border border-slate-300 font-semibold text-slate-700 hover:bg-slate-50">Cancel Move</button>
+        <button id="warnOverride" class="px-3.5 py-2 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700">Override &amp; Assign</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export / Import Modal -->
+  <div id="ioModal" class="fixed inset-0 z-50 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold text-slate-900">Export &amp; Import Inventory</h3>
+        <button id="closeIoModal" class="text-slate-400 hover:text-slate-700 text-lg font-bold px-2">&times;</button>
+      </div>
+      <div class="space-y-3 text-xs">
+        <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+          <div class="font-bold text-slate-800">Export Current Workshop Layout</div>
+          <div class="grid grid-cols-3 gap-2">
+            <button id="btnExpXlsx" class="bg-emerald-700 hover:bg-emerald-600 text-white py-2 rounded-lg font-semibold">Excel (.xlsx)</button>
+            <button id="btnExpCsv" class="bg-slate-800 hover:bg-slate-700 text-white py-2 rounded-lg font-semibold">CSV (UTF-8)</button>
+            <button id="btnExpJson" class="bg-teal-700 hover:bg-teal-600 text-white py-2 rounded-lg font-semibold">JSON Backup</button>
+          </div>
+        </div>
+        <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+          <div class="font-bold text-slate-800">Import Inventory (JSON, CSV, or .xlsx)</div>
+          <p class="text-slate-500">Upload a previously exported JSON backup or an Excel/CSV sheet with EN, AR, Team, Qty, Status, and optional Location columns.</p>
+          <input id="fileImportInput" type="file" accept=".json,.csv,.xlsx,.xls" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Printable 5S Shelf Labels Modal -->
+  <div id="labelsModal" class="fixed inset-0 z-50 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-slate-200">
+      <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">5S Physical Shelf Labels Preview</h3>
+          <p class="text-xs text-slate-500">Color-coded tape headers with bilingual team codes, contents &amp; max weight limits</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <select id="labelZoneFilter" class="text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white">
+            <option value="ALL">All Active Locations</option>
+            <option value="R1">Rack R1</option>
+            <option value="R2">Rack R2</option>
+            <option value="R3">Rack R3</option>
+            <option value="R4">Rack R4</option>
+            <option value="Bench">Workbenches &amp; Shelves</option>
+            <option value="Wall">Wall / Pegboard / Shelves</option>
+            <option value="Bins">Parts Bins (B11–B46)</option>
+            <option value="Drawer">Drawers</option>
+          </select>
+          <button id="btnTriggerPrint" class="bg-teal-600 hover:bg-teal-500 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold">🖨️ Print Labels</button>
+          <button id="closeLabelsModal" class="text-slate-400 hover:text-slate-700 text-lg font-bold px-2">&times;</button>
+        </div>
+      </div>
+      <div id="labelsPreviewGrid" class="p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 bg-slate-50"></div>
+    </div>
+  </div>
+
+  
+  <!-- Cloud Sync Modal (Shared Google Sheet Backend) -->
+  <div id="cloudModal" class="fixed inset-0 z-50 hidden bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl border border-slate-200">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold text-slate-900">☁️ Live Team Cloud Sync (Google Sheets)</h3>
+        <button id="closeCloudModal" class="text-slate-400 hover:text-slate-700 text-lg font-bold px-2">&times;</button>
+      </div>
+      <div class="space-y-3 text-xs text-slate-600">
+        <p>Connect this app to your team's shared Google Sheet (using the included <code class="mono bg-slate-100 px-1 rounded">google_apps_script.gs</code>) so every edit auto-syncs for all CUERT members every 5 seconds.</p>
+        <div>
+          <label class="block font-semibold text-slate-800 mb-1">Your Name / Sub-Team (shown on edits)</label>
+          <input id="cloudUserInput" type="text" placeholder="e.g. Hesham (Team Manager)" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-900">
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-800 mb-1">Google Apps Script Web App URL</label>
+          <input id="cloudUrlInput" type="url" placeholder="https://script.google.com/macros/s/.../exec" class="w-full px-3 py-2 border border-slate-300 rounded-lg mono text-slate-900">
+        </div>
+        <div id="cloudLastMeta" class="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">Not connected — running in browser local mode. You can still use "🔗 Share Link" to send snapshots anytime.</div>
+        <div class="flex items-center justify-between pt-2 border-t border-slate-200">
+          <button id="btnCloudDisconnect" class="text-rose-600 hover:text-rose-800 font-semibold">Disconnect</button>
+          <div class="flex gap-2">
+            <button id="btnCloudPullNow" class="px-3 py-2 rounded-lg border border-slate-300 font-semibold text-slate-700 hover:bg-slate-50">🔄 Pull Now</button>
+            <button id="btnCloudSave" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">Save &amp; Connect</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden Print-Only Container -->
+  <div id="print-labels-area"></div>
+
+<script>
+const INITIAL_DATA = {"locations": [{"code": "R1-T", "zone": "R1", "name": "Rack 1 Top", "team": "GEN", "maxSlots": 6, "maxWeight": "Light", "locked": false, "rationale": "Top-level light/low-frequency GEN overflow (kept open for expansion)."}, {"code": "R1-7", "zone": "R1", "name": "Rack 1 Level 7", "team": "GEN", "maxSlots": 6, "maxWeight": "Light", "locked": false, "rationale": "Upper-level light GEN reserve shelf (open for expansion)."}, {"code": "R1-6", "zone": "R1", "name": "Rack 1 Level 6", "team": "GEN", "maxSlots": 6, "maxWeight": "Light", "locked": false, "rationale": "Upper-level light GEN reserve shelf (open for expansion)."}, {"code": "R1-5", "zone": "R1", "name": "Rack 1 Level 5", "team": "GEN", "maxSlots": 8, "maxWeight": "Medium", "locked": false, "rationale": "Eye-level active GEN staging (reserved for incoming Zone 1 Ready parts)."}, {"code": "R1-4", "zone": "R1", "name": "Rack 1 Level 4", "team": "GEN", "maxSlots": 8, "maxWeight": "Medium", "locked": false, "rationale": "Waist-to-eye GEN active spares & kits (reserved for incoming Zone 1 Ready parts)."}, {"code": "R1-3", "zone": "R1", "name": "Rack 1 Level 3", "team": "GEN", "maxSlots": 6, "maxWeight": "Medium", "locked": false, "rationale": "Kept clear at back for wall power outlet access; open for lightweight active kits."}, {"code": "R1-2", "zone": "R1", "name": "Rack 1 Level 2", "team": "GEN", "maxSlots": 8, "maxWeight": "Medium", "locked": false, "rationale": "GEN chemical/aerosol containment bin (3× sprays + unconfirmed Birosol/Pyrosol quarantined upright)."}, {"code": "R1-1", "zone": "R1", "name": "Rack 1 Level 1 (Bottom)", "team": "GEN", "maxSlots": 8, "maxWeight": "Heavy", "locked": false, "rationale": "Lowest heavy shelf for flat-packed spare shelving frames (kept clear of adjacent extinguisher)."}, {"code": "R2-T", "zone": "R2", "name": "Rack 2 Top", "team": "BC", "maxSlots": 6, "maxWeight": "Light", "locked": false, "rationale": "Yellow BC top shelf (per reference split); holds Zone 1 Ready packaging wrap separated from Zone 2."}, {"code": "R2-4", "zone": "R2", "name": "Rack 2 Level 4", "team": "BR", "maxSlots": 8, "maxWeight": "Medium", "locked": false, "rationale": "Split Blue (BR left) / Green (ST right) per updated rack split; braided brake lines & ST overflow."}, {"code": "R2-3", "zone": "R2", "name": "Rack 2 Level 3", "team": "EN", "maxSlots": 8, "maxWeight": "Medium", "locked": false, "rationale": "Orange EN wide shelf (per updated rack split); accommodates long heat-wrapped exhaust muffler."}, {"code": "R2-2", "zone": "R2", "name": "Rack 2 Level 2", "team": "GEN", "maxSlots": 8, "maxWeight": "Medium", "locked": false, "rationale": "Unmarked GEN lower shelf (per updated rack split); heavy swivel casters and red-tag defective tool quarantine bin."}, {"code": "R2-1", "zone": "R2", "name": "Rack 2 Level 1", "team": "GEN", "maxSlots": 6, "maxWeight": "Heavy", "locked": false, "rationale": "Low heavy GEN quarantine shelf: 4 dead car batteries in acid-proof containment tray."}, {"code": "R2-F", "zone": "R2", "name": "Rack 2 Floor Bay", "team": "GEN", "maxSlots": 10, "maxWeight": "Heavy", "locked": false, "rationale": "Floor-level heavy GEN quarantine bay: 8 dead car batteries in acid-proof drip pans for recycling."}, {"code": "R3-T", "zone": "R3", "name": "Rack 3 Top", "team": "GEN", "maxSlots": 6, "maxWeight": "Light", "locked": false, "rationale": "Top-level bulky/low-frequency storage for disassembled Daniel shelving rack."}, {"code": "R3-7", "zone": "R3", "name": "Rack 3 Level 7", "team": "GEN", "maxSlots": 6, "maxWeight": "Light", "locked": false, "rationale": "Upper light GEN reserve shelf (kept open for lightweight low-frequency items)."}, {"code": "R3-6", "zone": "R3", "name": "Rack 3 Level 6", "team": "GEN", "maxSlots": 6, "maxWeight": "Light", "locked": false, "rationale": "Upper low-frequency shelf for vintage manual hand drill and archive tools."}, {"code": "R3-5", "zone": "R3", "name": "Rack 3 Level 5", "team": "BC", "maxSlots": 8, "maxWeight": "Medium", "locked": false, "rationale": "Yellow BC shelf (per reference split); unlabeled resin/chemical tub quarantined in labeled tray."}, {"code": "R3-4", "zone": "R3", "name": "Rack 3 Level 4", "team": "BC", "maxSlots": 8, "maxWeight": "Medium", "locked": false, "rationale": "Yellow BC waist-level shelf (per reference split); miter box & prototype bicycle saddle."}, {"code": "R3-3", "zone": "R3", "name": "Rack 3 Level 3", "team": "PT", "maxSlots": 10, "maxWeight": "Medium", "locked": false, "rationale": "Red PT active shelf (per reference split); roller chains (06B/08B), freewheels, sprockets, gears."}, {"code": "R3-2", "zone": "R3", "name": "Rack 3 Level 2", "team": "PT", "maxSlots": 8, "maxWeight": "Heavy", "locked": false, "rationale": "Red PT heavy shelf (per reference split); aluminum & steel wheel hubs and transmission shafts."}, {"code": "R3-1", "zone": "R3", "name": "Rack 3 Level 1 (Bottom)", "team": "PT", "maxSlots": 8, "maxWeight": "Heavy", "locked": false, "rationale": "Red PT heavy bottom shelf (per updated rack split); drivetrain covers, bearing puller, and bearing grease."}, {"code": "R4-T", "zone": "R4", "name": "Rack 4 Top", "team": "GEN", "maxSlots": 6, "maxWeight": "Light", "locked": false, "rationale": "Top-level storage for empty/decommissioned wooden wall cabinet pending remount."}, {"code": "R4-7", "zone": "R4", "name": "Rack 4 Level 7", "team": "GEN", "maxSlots": 6, "maxWeight": "Light", "locked": false, "rationale": "Upper lightweight shelf for labeled tote of mixed wiring harnesses & switch rigs."}, {"code": "R4-6", "zone": "R4", "name": "Rack 4 Level 6", "team": "GEN", "maxSlots": 6, "maxWeight": "Light", "locked": false, "rationale": "Upper lightweight shelf for 12V vehicle electrical accessories (horn, beacon, dome light)."}, {"code": "R4-5", "zone": "R4", "name": "Rack 4 Level 5", "team": "ST", "maxSlots": 6, "maxWeight": "Medium", "locked": false, "rationale": "Green ST eye-level shelf (per reference split); 3-spoke wood-rim steering wheel & ST spares."}, {"code": "R4-4", "zone": "R4", "name": "Rack 4 Level 4", "team": "BR", "maxSlots": 8, "maxWeight": "Medium", "locked": false, "rationale": "Blue BR waist-to-eye shelf (per reference split); brake rotors, calipers, levers & pedal assembly."}, {"code": "R4-3", "zone": "R4", "name": "Rack 4 Level 3", "team": "EN", "maxSlots": 8, "maxWeight": "Medium", "locked": false, "rationale": "Orange EN shelf (per reference split); methanol & MOTUL 10W-40 oils in secondary spill tray."}, {"code": "R4-2", "zone": "R4", "name": "Rack 4 Level 2", "team": "EN", "maxSlots": 8, "maxWeight": "Medium", "locked": false, "rationale": "Orange EN shelf (per reference split); submersible fuel pump & red gasoline jerry can."}, {"code": "R4-1", "zone": "R4", "name": "Rack 4 Level 1 (Bottom)", "team": "EN", "maxSlots": 8, "maxWeight": "Heavy", "locked": false, "rationale": "Orange EN lowest heavy shelf (per reference split); heavy automotive alternator/dynamo."}, {"code": "R5", "zone": "R5", "name": "Wall Tire & Wheel Rack", "team": "BC", "maxSlots": 12, "maxWeight": "Medium", "locked": false, "rationale": "Overhead wall-mounted tire rack keeping all 3 car tires, 4 prototype tires, and 2 rims off the floor."}, {"code": "T1", "zone": "Bench", "name": "Workbench 1 (Back-Right under WS1)", "team": "GEN", "maxSlots": 6, "maxWeight": "Heavy", "locked": false, "rationale": "Back-right workbench above TS1 (near outlet O1, window W1 & fan F1); kept clear for engine/prep work."}, {"code": "TS1", "zone": "Bench", "name": "Under-Table Shelf 1 (Back-Right)", "team": "EN", "maxSlots": 10, "maxWeight": "Heavy", "locked": false, "rationale": "Heavy floor-clearance bay near W1/F1 ventilation for CVT engine test stand & chained gas cylinders."}, {"code": "T2", "zone": "Bench", "name": "Workbench 2 (Machining)", "team": "GEN", "maxSlots": 8, "maxWeight": "Heavy", "locked": false, "rationale": "Heavy machining station under W2: bolted pillar drill press + 2 machine vices."}, {"code": "TS2", "zone": "Bench", "name": "Under-Table Shelf 2", "team": "BC", "maxSlots": 10, "maxWeight": "Heavy", "locked": false, "rationale": "Long heavy under-table shelf for raw aluminum, steel tubing, threaded rods & polymer stock."}, {"code": "T3", "zone": "Bench", "name": "Workbench 3 (Fabrication)", "team": "GEN", "maxSlots": 6, "maxWeight": "Heavy", "locked": false, "rationale": "Active fabrication bench (near O4) with permanent left heavy blue bench vice."}, {"code": "TS3", "zone": "Bench", "name": "Under-Table Shelf 3", "team": "BC", "maxSlots": 10, "maxWeight": "Heavy", "locked": false, "rationale": "Heavy composite fab bay under T3: 2× VALUE vacuum pumps, ducting & carbon/composite fabric roll."}, {"code": "T4", "zone": "Bench", "name": "Workbench 4 (Clean Assembly)", "team": "GEN", "maxSlots": 6, "maxWeight": "Medium", "locked": false, "rationale": "Kept 100% clear as clean assembly & metrology workspace directly beneath B1-B4 parts bins."}, {"code": "TS4", "zone": "Bench", "name": "Under-Table Shelf 4", "team": "GEN", "maxSlots": 10, "maxWeight": "Heavy", "locked": false, "rationale": "Active corded power tools (2× angle grinders, drill), grinding discs & TOTAL socket case near O5."}, {"code": "T5", "zone": "Bench", "name": "Workbench 5 (Tool & Service)", "team": "GEN", "maxSlots": 6, "maxWeight": "Heavy", "locked": false, "rationale": "Front service bench beneath PEGBOARD (near O6) with APT blue bench vice."}, {"code": "TS5", "zone": "Bench", "name": "Under-Table Shelf 5", "team": "GEN", "maxSlots": 10, "maxWeight": "Heavy", "locked": false, "rationale": "Heavy portable shop gear near entrance & O6: air compressor, 1 working battery & 2 battery chargers."}, {"code": "D1-1", "zone": "Drawer", "name": "Drawer D1-1 (Top under T4)", "team": "GEN", "maxSlots": 5, "maxWeight": "Light", "locked": false, "rationale": "Top dust-free drawer under T4 for precision calipers (digital & stainless metrology)."}, {"code": "D1-2", "zone": "Drawer", "name": "Drawer D1-2 (Middle under T4)", "team": "GEN", "maxSlots": 5, "maxWeight": "Medium", "locked": false, "rationale": "Middle drawer under T4 for calibrated torque wrench and Dremel rotary tool case."}, {"code": "D1-3", "zone": "Drawer", "name": "Drawer D1-3 (Bottom under T4)", "team": "BC", "maxSlots": 5, "maxWeight": "Light", "locked": false, "rationale": "Bottom drawer under T4 for BC bonding/finishing tools (hot glue gun & airbrush assembly)."}, {"code": "D2-1", "zone": "Drawer", "name": "Drawer D2-1 (Top Locked w/ Key)", "team": "GEN", "maxSlots": 6, "maxWeight": "Light", "locked": true, "rationale": "STRICTLY EXCLUDED & LOCKED — Reserved for future high-value items."}, {"code": "D2-2", "zone": "Drawer", "name": "Drawer D2-2 (Bottom Under T5)", "team": "GEN", "maxSlots": 10, "maxWeight": "Light", "locked": false, "rationale": "Point-of-use PPE (4× safety glasses/goggles, gloves), oil can & BC scraper at T5 bench."}, {"code": "C1", "zone": "Cabinet", "name": "Cabinet C1 (C1-1 to C1-3)", "team": "GEN", "maxSlots": 12, "maxWeight": "Heavy", "locked": true, "rationale": "STRICTLY EXCLUDED & LOCKED — Reserved cabinet/table under W1 for future items."}, {"code": "PEGBOARD", "zone": "Wall", "name": "Shadow-Board Pegboard (Above T5)", "team": "GEN", "maxSlots": 35, "maxWeight": "Medium", "locked": false, "rationale": "5S shadow board for all 23 hand-tool entries (wrenches, hex keys, screwdrivers, pliers, hammers, levels, squares)."}, {"code": "B11", "zone": "Bins", "name": "Parts Bin B11 (Row 1, Col 1)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 1–2 (B11–B26): Sorted metric bolts, nuts & washers (Master Fastener Bins)."}, {"code": "B12", "zone": "Bins", "name": "Parts Bin B12 (Row 1, Col 2)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 1 Col 2 blue parts bin — open for individual metric bolt/nut/washer sizes."}, {"code": "B13", "zone": "Bins", "name": "Parts Bin B13 (Row 1, Col 3)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 1 Col 3 blue parts bin — open for individual metric bolt/nut/washer sizes."}, {"code": "B14", "zone": "Bins", "name": "Parts Bin B14 (Row 1, Col 4)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 1 Col 4 blue parts bin — open for individual metric bolt/nut/washer sizes."}, {"code": "B15", "zone": "Bins", "name": "Parts Bin B15 (Row 1, Col 5)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 1 Col 5 blue parts bin — open for individual metric bolt/nut/washer sizes."}, {"code": "B16", "zone": "Bins", "name": "Parts Bin B16 (Row 1, Col 6)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 1 Col 6 blue parts bin — open for individual metric bolt/nut/washer sizes."}, {"code": "B21", "zone": "Bins", "name": "Parts Bin B21 (Row 2, Col 1)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 2 Col 1 blue parts bin — open for individual metric bolt/nut/washer sizes."}, {"code": "B22", "zone": "Bins", "name": "Parts Bin B22 (Row 2, Col 2)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 2 Col 2 blue parts bin — open for individual metric bolt/nut/washer sizes."}, {"code": "B23", "zone": "Bins", "name": "Parts Bin B23 (Row 2, Col 3)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 2 Col 3 blue parts bin — open for individual metric bolt/nut/washer sizes."}, {"code": "B24", "zone": "Bins", "name": "Parts Bin B24 (Row 2, Col 4)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 2 Col 4 blue parts bin — open for individual metric bolt/nut/washer sizes."}, {"code": "B25", "zone": "Bins", "name": "Parts Bin B25 (Row 2, Col 5)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 2 Col 5 blue parts bin — open for individual metric bolt/nut/washer sizes."}, {"code": "B26", "zone": "Bins", "name": "Parts Bin B26 (Row 2, Col 6)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 2 Col 6 blue parts bin — open for individual metric bolt/nut/washer sizes."}, {"code": "B31", "zone": "Bins", "name": "Parts Bin B31 (Row 3, Col 1)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 3 (B31): Dremel accessory cases & rotary bits."}, {"code": "B32", "zone": "Bins", "name": "Parts Bin B32 (Row 3, Col 2)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 3 (B32): HSS twist drill bits & APT bit pouch."}, {"code": "B33", "zone": "Bins", "name": "Parts Bin B33 (Row 3, Col 3)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 3 Col 3 blue parts bin — open for small consumables & spares."}, {"code": "B34", "zone": "Bins", "name": "Parts Bin B34 (Row 3, Col 4)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 3 Col 4 blue parts bin — open for small consumables & spares."}, {"code": "B35", "zone": "Bins", "name": "Parts Bin B35 (Row 3, Col 5)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 3 Col 5 blue parts bin — open for small consumables & spares."}, {"code": "B36", "zone": "Bins", "name": "Parts Bin B36 (Row 3, Col 6)", "team": "GEN", "maxSlots": 4, "maxWeight": "Light", "locked": false, "rationale": "Row 3 Col 6 blue parts bin — open for small consumables & spares."}, {"code": "B41", "zone": "Bins", "name": "Parts Bin B41 (Row 4, Col 1)", "team": "PT", "maxSlots": 4, "maxWeight": "Medium", "locked": false, "rationale": "Row 4 (B41): PT assorted ball & roller bearings."}, {"code": "B42", "zone": "Bins", "name": "Parts Bin B42 (Row 4, Col 2)", "team": "PT", "maxSlots": 4, "maxWeight": "Medium", "locked": false, "rationale": "Row 4 (B42): PT mechanical bushes & bushings."}, {"code": "B43", "zone": "Bins", "name": "Parts Bin B43 (Row 4, Col 3)", "team": "PT", "maxSlots": 4, "maxWeight": "Medium", "locked": false, "rationale": "Row 4 (B43): PT parallel & Woodruff shaft keys."}, {"code": "B44", "zone": "Bins", "name": "Parts Bin B44 (Row 4, Col 4)", "team": "PT", "maxSlots": 4, "maxWeight": "Medium", "locked": false, "rationale": "Row 4 (B44): PT internal & external snap rings / circlips."}, {"code": "B45", "zone": "Bins", "name": "Parts Bin B45 (Row 4, Col 5)", "team": "PT", "maxSlots": 4, "maxWeight": "Medium", "locked": false, "rationale": "Row 4 (B45): PT precision spacers."}, {"code": "B46", "zone": "Bins", "name": "Parts Bin B46 (Row 4, Col 6)", "team": "PT", "maxSlots": 4, "maxWeight": "Medium", "locked": false, "rationale": "Row 4 (B46): PT calibration / CVT / flywheel weights."}, {"code": "WS1", "zone": "Wall", "name": "Wall Shelf 1 (Back-Right under F1)", "team": "GEN", "maxSlots": 8, "maxWeight": "Light", "locked": false, "rationale": "Clean upper wall shelf: Zone 1 Ready Shell Pecten display sign, 2× kettles & spare wall fan."}, {"code": "WS2", "zone": "Wall", "name": "Wall Shelf 2 (Left-Back above T3)", "team": "GEN", "maxSlots": 8, "maxWeight": "Light", "locked": false, "rationale": "Clean, dry upper shelf dedicated to driver safety gear (3× racing helmets & 2× fire-resistant suits)."}], "items": [{"id": 1, "excel_row": 2, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-F", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 2, "excel_row": 3, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-F", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 3, "excel_row": 4, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-F", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 4, "excel_row": 5, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-F", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 5, "excel_row": 6, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-F", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 6, "excel_row": 7, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-F", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 7, "excel_row": 8, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-F", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 8, "excel_row": 9, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-F", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 9, "excel_row": 10, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-1", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 10, "excel_row": 11, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-1", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 11, "excel_row": 12, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-1", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 12, "excel_row": 13, "en": "Car Battery (Non-Working / Dead)", "ar": "بطارية سيارة تالفة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-1", "weightClass": "Hazardous", "slots": 1, "note": "Acid-proof spill tray; quarantine for recycling"}, {"id": 13, "excel_row": 14, "en": "Car Battery (Reported Working)", "ar": "بطارية سيارة سليمة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS5", "weightClass": "Heavy", "slots": 2, "note": "Separated from dead batteries; near O6 charging station"}, {"id": 14, "excel_row": 15, "en": "Automotive Battery Charger #1", "ar": "شاحن بطارية #1", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS5", "weightClass": "Medium", "slots": 1, "note": "Paired with working battery near outlet O6"}, {"id": 15, "excel_row": 16, "en": "Automotive Battery Charger #2", "ar": "شاحن بطارية #2", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS5", "weightClass": "Medium", "slots": 1, "note": "Paired with working battery near outlet O6"}, {"id": 16, "excel_row": 17, "en": "Vehicle Horn", "ar": "كلاكس", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-6", "weightClass": "Light", "slots": 1, "note": "Lightweight 12V vehicle electrical component"}, {"id": 17, "excel_row": 18, "en": "Warning Siren / Beacon Light", "ar": "سرينة نور", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-6", "weightClass": "Light", "slots": 1, "note": "Lightweight 12V warning beacon"}, {"id": 18, "excel_row": 19, "en": "Electric Water Kettle #1", "ar": "كاتل مياه #1", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "WS1", "weightClass": "Light", "slots": 1, "note": "Workshop hospitality/utility; away from metal dust"}, {"id": 19, "excel_row": 20, "en": "Electric Water Kettle #2", "ar": "كاتل مياه #2", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "WS1", "weightClass": "Light", "slots": 1, "note": "Workshop hospitality/utility; away from metal dust"}, {"id": 20, "excel_row": 21, "en": "TORNADO Wall-Mount Fan", "ar": "مروحة حائط تورنيدو", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "WS1", "weightClass": "Light", "slots": 2, "note": "Bulky lightweight spare fan on upper wall shelf"}, {"id": 21, "excel_row": 22, "en": "Interior Dome Light Fixture", "ar": "كشاف / لمبة صالون بمفتاح", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-6", "weightClass": "Light", "slots": 1, "note": "Lightweight interior lighting fixture"}, {"id": 22, "excel_row": 23, "en": "Wiring Harnesses, Solenoid & Switch Rig (Mixed)", "ar": "ضفائر أسلاك وفيش وتوصيلات", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-7", "weightClass": "Light", "slots": 2, "note": "Labeled tote for mixed harnesses & switch rigs"}, {"id": 23, "excel_row": 24, "en": "Corded Angle Grinder #1", "ar": "صاروخ #1", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS4", "weightClass": "Medium", "slots": 1, "note": "Active corded power tool near O5/T4 bench"}, {"id": 24, "excel_row": 25, "en": "Corded Angle Grinder #2", "ar": "صاروخ #2", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS4", "weightClass": "Medium", "slots": 1, "note": "Active corded power tool near O5/T4 bench"}, {"id": 25, "excel_row": 26, "en": "Cordless Oscillating Tool / Grinder (Defective)", "ar": "صاروخ فسفوري بايظ", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-2", "weightClass": "Medium", "slots": 1, "note": "Red-tag defective quarantine bin on GEN shelf R2-2"}, {"id": 26, "excel_row": 27, "en": "Corded Electric Impact Drill", "ar": "شينيور TOTAL", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS4", "weightClass": "Medium", "slots": 1, "note": "Active corded drill near O5/T4 bench"}, {"id": 27, "excel_row": 28, "en": "DREMEL Corded Rotary Tool (w/ Case)", "ar": "دريميل DREMEL", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D1-2", "weightClass": "Light", "slots": 1, "note": "DREMEL rotary tool case in middle drawer D1-2"}, {"id": 28, "excel_row": 29, "en": "Corded Hot Glue Gun", "ar": "مسدس شمع كهربائي", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D1-3", "weightClass": "Light", "slots": 1, "note": "BC corded hot glue gun in bottom drawer D1-3"}, {"id": 29, "excel_row": 30, "en": "Machine Vice #1", "ar": "منجلة ماكينة #1", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "T2", "weightClass": "Heavy", "slots": 2, "note": "Paired with Pillar Drill Press on heavy fab bench T2"}, {"id": 30, "excel_row": 31, "en": "Machine Vice #2", "ar": "منجلة ماكينة #2", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "T2", "weightClass": "Heavy", "slots": 2, "note": "Paired with Pillar Drill Press on heavy fab bench T2"}, {"id": 31, "excel_row": 32, "en": "Benchtop / Pillar Drill Press", "ar": "مثقاب عمودي (Drill Press)", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "T2", "weightClass": "Heavy", "slots": 3, "note": "Bolted benchtop machining station on T2"}, {"id": 32, "excel_row": 33, "en": "VALUE Vacuum Pump #1", "ar": "طلمبة فاكيوم VALUE #1", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS3", "weightClass": "Heavy", "slots": 2, "note": "Heavy BC composite vacuum pump near O4 outlet"}, {"id": 33, "excel_row": 34, "en": "VALUE Vacuum Pump #2", "ar": "طلمبة فاكيوم VALUE #2", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS3", "weightClass": "Heavy", "slots": 2, "note": "Heavy BC composite vacuum pump near O4 outlet"}, {"id": 34, "excel_row": 35, "en": "Bench Vice #1 (Left Heavy Blue)", "ar": "منجلة ترابيزة #1", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "T3", "weightClass": "Heavy", "slots": 2, "note": "Permanent bench-mounted heavy vice on fab bench T3"}, {"id": 35, "excel_row": 36, "en": "Bench Vice #2 (Right APT Blue)", "ar": "منجلة ترابيزة APT #2", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "T5", "weightClass": "Heavy", "slots": 2, "note": "Permanent bench-mounted vice on tool bench T5"}, {"id": 36, "excel_row": 37, "en": "Engine Test Stand w/ CVT Engine Assembly", "ar": "ستاند اختبار محرك بموتور CVT", "team": "EN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS1", "weightClass": "Heavy", "slots": 3, "note": "Heavy CVT engine test stand; low floor-level clearance"}, {"id": 37, "excel_row": 38, "en": "Heavy-Duty Swivel Caster Wheels (Set)", "ar": "عجل كاستر دوار للمنشآت/الترابيزات", "team": "GEN", "qty": 4, "status": "Zone 2 - Repair / Inspection", "location": "R2-2", "weightClass": "Heavy", "slots": 2, "note": "Heavy swivel casters on GEN shelf R2-2"}, {"id": 38, "excel_row": 39, "en": "Car Tire Air Compressor", "ar": "كمبروسر كاوتش سيارة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS5", "weightClass": "Heavy", "slots": 2, "note": "Portable compressor near entrance & outlet O6"}, {"id": 39, "excel_row": 40, "en": "LPG Gas Cylinder w/ Valve & Hose ('El-Shabah')", "ar": "أنبوبة غاز بمحبس ولي (الشبح)", "team": "EN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS1", "weightClass": "Hazardous", "slots": 2, "note": "Upright chained gas cylinder near F1/W1 ventilation; away from sparks"}, {"id": 40, "excel_row": 41, "en": "Secondary Blue Gas / Refrigerant Cylinder", "ar": "أسطوانة غاز زرقاء ثانية (رف سفلي)", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS1", "weightClass": "Hazardous", "slots": 2, "note": "Secondary gas cylinder upright & strapped near ventilation"}, {"id": 41, "excel_row": 42, "en": "Pneumatic Spray Gun / Airbrush Assembly", "ar": "مسدس رش / رأس إيربرش", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D1-3", "weightClass": "Light", "slots": 1, "note": "BC pneumatic spray gun / airbrush assembly in bottom drawer D1-3"}, {"id": 42, "excel_row": 43, "en": "Corrugated Vacuum / Ventilation Ducting", "ar": "خراطيم فاكيوم / خرطوم مموج", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS3", "weightClass": "Light", "slots": 2, "note": "Bulky ducting stored alongside BC vacuum pumps"}, {"id": 43, "excel_row": 44, "en": "Click-Type Torque Wrench ('400')", "ar": "مفتاح عزم 400", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D1-2", "weightClass": "Medium", "slots": 1, "note": "Calibrated torque wrench (store at zero setting) in D1-2"}, {"id": 44, "excel_row": 45, "en": "HARDEN 300mm Magnetic Spirit Level", "ar": "ميزان مياه مغناطيسي HARDEN 300mm", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "Shadow-board hang via double-prong hook"}, {"id": 45, "excel_row": 46, "en": "40 cm Yellow Spirit Level", "ar": "ميزان مياه أصفر 40 سم", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "Shadow-board hang via double-prong hook"}, {"id": 46, "excel_row": 47, "en": "Digital Vernier Caliper #1", "ar": "قدمة ورنية ديجيتال #1", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D1-1", "weightClass": "Light", "slots": 1, "note": "Precision digital caliper #1 in top metrology drawer D1-1"}, {"id": 47, "excel_row": 48, "en": "Digital Vernier Caliper #2", "ar": "قدمة ورنية ديجيتال #2", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D1-1", "weightClass": "Light", "slots": 1, "note": "Precision digital caliper #2 in top metrology drawer D1-1"}, {"id": 48, "excel_row": 49, "en": "Manual Stainless Vernier Caliper", "ar": "قدمة ورنية مانيوال", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D1-1", "weightClass": "Light", "slots": 1, "note": "Manual stainless caliper in top metrology drawer D1-1"}, {"id": 49, "excel_row": 50, "en": "Speed Square / Triangular Layout Square", "ar": "زاوية مثلث قياس", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "Shadow-board hang via straight peg hook"}, {"id": 50, "excel_row": 51, "en": "Combination / Try Square", "ar": "زاوية قائمة قياس", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "Shadow-board hang via straight peg hook"}, {"id": 51, "excel_row": 52, "en": "Steel Straightedge / Ruler (30 cm)", "ar": "مسطرة ستانلس 30 سم", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "Shadow-board hang via straight peg hook"}, {"id": 52, "excel_row": 53, "en": "Clear Plastic Scale Ruler", "ar": "مسطرة بلاستيك شفافة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "Shadow-board hang via straight peg hook"}, {"id": 53, "excel_row": 54, "en": "TOTAL Mechanics Socket & Tool Set (Case)", "ar": "طقم لقم وسوكت TOTAL كامل", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS4", "weightClass": "Medium", "slots": 2, "note": "Heavy blow-molded mechanics case under active bench T4"}, {"id": 54, "excel_row": 55, "en": "Gear / Bearing Puller", "ar": "ساحب تروس (زورجينة)", "team": "PT", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R3-1", "weightClass": "Medium", "slots": 1, "note": "PT specialty puller on Red Power Transmission shelf"}, {"id": 55, "excel_row": 56, "en": "Red Lever-Action Metal Oil Can", "ar": "زياتة معدن حمراء", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D2-2", "weightClass": "Light", "slots": 1, "note": "Active bench lubrication can in unlocked lower drawer D2-2"}, {"id": 56, "excel_row": 57, "en": "Vintage Manual Hand Drill", "ar": "شنيور يدوي قديم (Vintage Drill)", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R3-6", "weightClass": "Light", "slots": 1, "note": "Low-frequency vintage manual drill on upper shelf"}, {"id": 57, "excel_row": 58, "en": "Manual Hacksaw (Orange Frame)", "ar": "منشار حديد يدوي برتقالي", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "Shadow-board hang via 2-prong horizontal hooks"}, {"id": 58, "excel_row": 59, "en": "Manual Pop Rivet Gun", "ar": "زرادية برشام (Pop Riveter)", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "BC hand tool on pegboard plier/tool loop"}, {"id": 59, "excel_row": 60, "en": "Orange Miter Box / Angle Cutting Guide", "ar": "زاوية قطع مائلة برتقالي", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R3-4", "weightClass": "Light", "slots": 1, "note": "BC cutting guide on Yellow Body & Chassis shelf"}, {"id": 60, "excel_row": 61, "en": "Claw Hammer #1", "ar": "شاكوش #1", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Medium", "slots": 1, "note": "Shadow-board hang via heavy-duty hammer loop"}, {"id": 61, "excel_row": 62, "en": "Wooden-Handle Hammer / Mallet #2", "ar": "شاكوش / دقماق يد خشب #2", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Medium", "slots": 1, "note": "Shadow-board hang via heavy-duty hammer loop"}, {"id": 62, "excel_row": 63, "en": "Red-Handled Pliers / Side Cutters", "ar": "زرادية / قصافة يد حمراء", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "Shadow-board hang via plier holder loop"}, {"id": 63, "excel_row": 64, "en": "PLATO Blue Precision Flush Cutters", "ar": "قصافة دقيقة PLATO زرقاء", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "Shadow-board hang via precision cutter loop"}, {"id": 64, "excel_row": 65, "en": "Yellow-Handled Metal File / Rasp", "ar": "مبرد يد صفراء", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "Shadow-board hang via straight peg hook"}, {"id": 65, "excel_row": 66, "en": "Workshop Scissors #1 (Orange Handle)", "ar": "مقص ورشة #1", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "BC workshop scissors on straight peg hook"}, {"id": 66, "excel_row": 67, "en": "Workshop Scissors #2 (Orange Handle)", "ar": "مقص ورشة #2", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "GEN workshop scissors on straight peg hook"}, {"id": 67, "excel_row": 68, "en": "APT Screwdriver & Rack Set (Assorted)", "ar": "طقم مفكات وحامل APT", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 2, "note": "Mount APT screwdriver rack directly on pegboard"}, {"id": 68, "excel_row": 69, "en": "Putty Knife / Scraper & Black Wooden Box", "ar": "سكينة معجون وصندوق خشب أسود", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D2-2", "weightClass": "Light", "slots": 1, "note": "BC scraper & wooden box in bench drawer D2-2"}, {"id": 69, "excel_row": 70, "en": "Spanners / Wrenches Master Set (48 pcs - See Matrix)", "ar": "مفاتيح بلدي ومشرشر (48 قطعة - ص19)", "team": "GEN", "qty": 48, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Medium", "slots": 3, "note": "48-pc spanner master set on tiered pegboard wrench racks"}, {"id": 70, "excel_row": 71, "en": "Double-Ended Offset Spanners 'Sistema' (8 pcs)", "ar": "مفاتيح سيستما (8 قطع - ص20)", "team": "GEN", "qty": 8, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Medium", "slots": 2, "note": "8-pc offset spanners on pegboard wrench rack"}, {"id": 71, "excel_row": 72, "en": "L-Type Pipe Wrenches 'Biba' (15 pcs)", "ar": "مفاتيح بيبا (15 قطعة - ص20 وص34)", "team": "GEN", "qty": 15, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Medium", "slots": 2, "note": "15-pc Biba pipe wrenches on heavy-duty pegboard rack"}, {"id": 72, "excel_row": 73, "en": "Allen / Hex Keys Master Set (15 pcs)", "ar": "مفاتيح ألنكيه (15 قطعة - ص18)", "team": "GEN", "qty": 15, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 2, "note": "15-pc Allen/Hex key set in pegboard hex-key caddy"}, {"id": 73, "excel_row": 74, "en": "Safety Glasses #1", "ar": "نظارة أمان #1", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D2-2", "weightClass": "Light", "slots": 1, "note": "Point-of-use eye protection right at T5 tool bench"}, {"id": 74, "excel_row": 75, "en": "Safety Glasses #2", "ar": "نظارة أمان #2", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D2-2", "weightClass": "Light", "slots": 1, "note": "Point-of-use eye protection right at T5 tool bench"}, {"id": 75, "excel_row": 76, "en": "Safety Glasses #3", "ar": "نظارة أمان #3", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D2-2", "weightClass": "Light", "slots": 1, "note": "Point-of-use eye protection right at T5 tool bench"}, {"id": 76, "excel_row": 77, "en": "Soft / Flexible Chemical & Dust Goggles", "ar": "نظارة سوفت مرنة", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "D2-2", "weightClass": "Light", "slots": 1, "note": "Chemical/dust goggles at T5 tool bench"}, {"id": 77, "excel_row": 78, "en": "Fire-Resistant Racing Suit #1 (OMP)", "ar": "بدلة سباق #1 (OMP)", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "WS2", "weightClass": "Light", "slots": 1, "note": "Clean, dry upper shelf for driver fire-resistant suit"}, {"id": 78, "excel_row": 79, "en": "Fire-Resistant Racing Suit #2", "ar": "بدلة سباق #2", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "WS2", "weightClass": "Light", "slots": 1, "note": "Clean, dry upper shelf for driver fire-resistant suit"}, {"id": 79, "excel_row": 80, "en": "Driver Racing Helmet #1 (LS2 White)", "ar": "خوذة سباق #1 (LS2 بيضاء)", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "WS2", "weightClass": "Light", "slots": 1, "note": "Clean, dry upper shelf for LS2 racing helmet"}, {"id": 80, "excel_row": 81, "en": "Driver Helmet #2 (Black Off-Road / MX)", "ar": "خوذة #2 (سوداء بفيزور)", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "WS2", "weightClass": "Light", "slots": 1, "note": "Clean, dry upper shelf for black MX helmet"}, {"id": 81, "excel_row": 82, "en": "Driver Helmet #3 (In Black Bag)", "ar": "خوذة #3 (داخل جراب أسود)", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "WS2", "weightClass": "Light", "slots": 1, "note": "Clean, dry upper shelf for bagged helmet #3"}, {"id": 82, "excel_row": 83, "en": "Cut-Resistant & Coated Work Gloves", "ar": "جوانتيات عمل وحماية (UVEX / Amazon)", "team": "GEN", "qty": 2, "status": "Zone 2 - Repair / Inspection", "location": "D2-2", "weightClass": "Light", "slots": 1, "note": "Point-of-use cut-resistant gloves at T5 bench"}, {"id": 83, "excel_row": 84, "en": "Safety Item 'Birosol / Pyrosol' (Unconfirmed)", "ar": "بيروسول (يحتاج تأكيد الهوية)", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R1-2", "weightClass": "Hazardous", "slots": 1, "note": "Quarantined in R1-2 chemical containment bin until safety identity confirmed"}, {"id": 84, "excel_row": 85, "en": "Automotive Alternator / Dynamo (or A/C Comp)", "ar": "دينامو سيارة", "team": "EN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-1", "weightClass": "Heavy", "slots": 2, "note": "Heavy EN alternator on lowest Orange shelf R4-1"}, {"id": 85, "excel_row": 86, "en": "Submersible Electric Fuel Pump", "ar": "طلمبة بنزين غاطسة", "team": "EN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-2", "weightClass": "Medium", "slots": 1, "note": "EN fuel pump on Orange shelf R4-2"}, {"id": 86, "excel_row": 87, "en": "Red Plastic Gasoline Jerry Can / Fuel Tank", "ar": "خزان وقود أحمر (جركن بنزين)", "team": "EN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-2", "weightClass": "Hazardous", "slots": 2, "note": "Empty/vented fuel jerry can in spill tray on R4-2"}, {"id": 87, "excel_row": 88, "en": "Car Tire #1 (11 mm Tread Depth)", "ar": "كاوتش سيارة #1 (عمق نقشة 11 مم)", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R5", "weightClass": "Medium", "slots": 2, "note": "Dedicated wall tire rack (11mm tread)"}, {"id": 88, "excel_row": 89, "en": "Car Tire #2 (8 mm Tread Depth)", "ar": "كاوتش سيارة #2 (عمق نقشة 8 مم)", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R5", "weightClass": "Medium", "slots": 2, "note": "Dedicated wall tire rack (8mm tread)"}, {"id": 89, "excel_row": 90, "en": "Car Tire #3 (6 mm Tread Depth)", "ar": "كاوتش سيارة #3 (عمق نقشة 6 مم)", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R5", "weightClass": "Medium", "slots": 2, "note": "Dedicated wall tire rack (6mm tread)"}, {"id": 90, "excel_row": 91, "en": "Bicycle / Prototype Outer Tires (4 pcs)", "ar": "كاوتش عجلة خارجي (4 قطع)", "team": "BC", "qty": 4, "status": "Zone 2 - Repair / Inspection", "location": "R5", "weightClass": "Light", "slots": 2, "note": "4x prototype outer tires hung on R5"}, {"id": 91, "excel_row": 92, "en": "Wheel Rim #1", "ar": "جنط #1", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R5", "weightClass": "Medium", "slots": 1, "note": "Wheel rim #1 secured on R5"}, {"id": 92, "excel_row": 93, "en": "Wheel Rim #2", "ar": "جنط #2", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R5", "weightClass": "Medium", "slots": 1, "note": "Wheel rim #2 secured on R5"}, {"id": 93, "excel_row": 94, "en": "Steering Wheel (Wood-Rim 3-Spoke)", "ar": "تارة سواقة خشب", "team": "ST", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-5", "weightClass": "Light", "slots": 1, "note": "ST Steering Wheel on Green eye-level shelf R4-5"}, {"id": 94, "excel_row": 95, "en": "Bicycle Seat / Saddle", "ar": "كرسي عجلة", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R3-4", "weightClass": "Light", "slots": 1, "note": "BC prototype saddle on Yellow shelf R3-4"}, {"id": 95, "excel_row": 96, "en": "Disc Brake Rotors, Calipers & Levers (Assorted)", "ar": "طنابير وكليبرات فرامل ومقابض", "team": "BR", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-4", "weightClass": "Medium", "slots": 2, "note": "BR brake rotors, calipers & levers on Blue shelf R4-4"}, {"id": 96, "excel_row": 97, "en": "Accelerator / Foot Pedal Assembly", "ar": "دواسة بنزين / فرامل", "team": "BR", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-4", "weightClass": "Medium", "slots": 1, "note": "BR pedal assembly on Blue shelf R4-4"}, {"id": 97, "excel_row": 98, "en": "Braided Control Cables & Hydraulic Brake Lines", "ar": "وايرات تحكم وخراطيم فرامل مسلحة", "team": "BR", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-4", "weightClass": "Light", "slots": 1, "note": "BR control cables & brake lines on Blue left half of R2-4"}, {"id": 98, "excel_row": 99, "en": "Exhaust Muffler / Silencer & Heat-Wrapped Pipe", "ar": "شكمان ومواسير عادم معزولة حرارياً", "team": "EN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R2-3", "weightClass": "Medium", "slots": 2, "note": "Long EN exhaust muffler on wide Orange shelf R2-3"}, {"id": 99, "excel_row": 100, "en": "Daniel Shelving Rack", "ar": "رف دانيال", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R3-T", "weightClass": "Light", "slots": 2, "note": "Disassembled spare shelving unit stored flat on top rack"}, {"id": 100, "excel_row": 101, "en": "Sherbiny Shelving Rack #1", "ar": "رف شربيني #1", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R1-1", "weightClass": "Heavy", "slots": 2, "note": "Flat-packed spare shelving frame #1 on lowest GEN shelf (clear of FE)"}, {"id": 101, "excel_row": 102, "en": "Sherbiny Shelving Rack #2", "ar": "رف شربيني #2", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R1-1", "weightClass": "Heavy", "slots": 2, "note": "Flat-packed spare shelving frame #2 on lowest GEN shelf (clear of FE)"}, {"id": 102, "excel_row": 103, "en": "Wooden Wall Cabinet (Currently Holds Chemicals)", "ar": "دولاب خشب (يحتوي حالياً على كيماويات)", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-T", "weightClass": "Light", "slots": 2, "note": "Empty/decommissioned wooden wall cabinet pending remount/disposal"}, {"id": 103, "excel_row": 104, "en": "Methyl Alcohol / Methanol 99.9% (1L Bottle)", "ar": "كحول ميثيلي CH3OH 99.9%", "team": "EN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R4-3", "weightClass": "Hazardous", "slots": 1, "note": "Flammable methanol in secondary containment tray on Orange R4-3"}, {"id": 104, "excel_row": 105, "en": "MOTUL Scooter Expert 4T 10W-40 Engine Oil (+ Oils)", "ar": "زيت موتور MOTUL 10W-40 وزيوت أخرى", "team": "EN", "qty": 3, "status": "Zone 2 - Repair / Inspection", "location": "R4-3", "weightClass": "Hazardous", "slots": 2, "note": "EN engine oils in drip-proof containment tray on Orange R4-3"}, {"id": 105, "excel_row": 106, "en": "Workshop Aerosol Sprays (Penetrant / Paint / Cleaner)", "ar": "عبوات سبراي (مزيل صدأ / دهان / منظف)", "team": "GEN", "qty": 3, "status": "Zone 2 - Repair / Inspection", "location": "R1-2", "weightClass": "Hazardous", "slots": 2, "note": "GEN aerosol sprays in upright containment bin on R1-2"}, {"id": 106, "excel_row": 107, "en": "Start Automotive Bearing Grease (Tin)", "ar": "علبة شحم ستارت (Start Grease)", "team": "PT", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R3-1", "weightClass": "Medium", "slots": 1, "note": "PT bearing grease tin on Red Power Transmission shelf R3-1"}, {"id": 107, "excel_row": 108, "en": "Unlabeled 1kg Chemical/Resin Tub & Glass Bottle", "ar": "عبوة كيماويات 1kg وزجاجة غير معرفة", "team": "BC", "qty": 2, "status": "Zone 2 - Repair / Inspection", "location": "R3-5", "weightClass": "Hazardous", "slots": 2, "note": "BC unlabeled resin/chemical quarantined in spill tray pending ID"}, {"id": 108, "excel_row": 109, "en": "DREMEL Accessory Assortment (2 Blue Cases)", "ar": "إكسسوارات دريميل (علبتين زرقاء)", "team": "GEN", "qty": 2, "status": "Zone 2 - Repair / Inspection", "location": "B31", "weightClass": "Light", "slots": 2, "note": "Bin B31: Dremel accessory assortment (2 blue cases)"}, {"id": 109, "excel_row": 110, "en": "HSS Twist Drill Bits & APT Bit Pouch (Assorted)", "ar": "بنط شنيور متنوعة (~35+ بنطة)", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "B32", "weightClass": "Light", "slots": 2, "note": "Bin B32: HSS twist drill bits & APT bit pouch"}, {"id": 110, "excel_row": 111, "en": "Grinding Discs, Flap Discs & Wire Cup Brush", "ar": "أقراص تجليخ وفرشاة سلك", "team": "GEN", "qty": 3, "status": "Zone 2 - Repair / Inspection", "location": "TS4", "weightClass": "Medium", "slots": 1, "note": "Grinding/flap discs stored with angle grinders under T4"}, {"id": 111, "excel_row": 112, "en": "Sanabell Stretch Film / Packaging Wrap Roll", "ar": "رول استرتش تغليف", "team": "BC", "qty": 1, "status": "Zone 1 - Ready", "location": "R2-T", "weightClass": "Light", "slots": 1, "note": "ZONE 1 READY: Clean packaging stretch wrap on Yellow BC top shelf"}, {"id": 112, "excel_row": 113, "en": "Aluminum Extrusion Profiles & Machined Billets", "ar": "قطاعات ألومنيوم وبلوكات مخرطة", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS2", "weightClass": "Heavy", "slots": 2, "note": "Long aluminum extrusions & machined billets under machining bench T2"}, {"id": 113, "excel_row": 114, "en": "Steel Tubing, Bar Stock & Threaded Rods (Mixed)", "ar": "مواسير وخامات حديد وتيش قلاوظ", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS2", "weightClass": "Heavy", "slots": 3, "note": "Heavy steel tubing, bar stock & threaded rods under T2"}, {"id": 114, "excel_row": 115, "en": "Polymer / PTFE / Delrin Rods & Acrylic Sheet", "ar": "خامات بلاستيك وتفلون ولوح أكريليك", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS2", "weightClass": "Medium", "slots": 2, "note": "Polymer/PTFE/Delrin rods & acrylic sheet flat under T2"}, {"id": 115, "excel_row": 116, "en": "Carbon / Composite Fabric Roll & Wooden Offcuts", "ar": "رول فايبر/كربون وبواقي خشب", "team": "BC", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "TS3", "weightClass": "Light", "slots": 2, "note": "Carbon/composite fabric roll & offcuts under BC fab bench T3"}, {"id": 116, "excel_row": 117, "en": "Master Mixed Fastener Bins (See Fasteners Tab)", "ar": "صناديق المسامير والصواميل والورد", "team": "GEN", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "B11", "weightClass": "Medium", "slots": 2, "note": "Sorted across blue bins B11–B26 by bolt/nut/washer size"}, {"id": 117, "excel_row": 118, "en": "Shell Pecten Team Sign / Display Plate", "ar": "لوحة شعار شل (Shell Logo)", "team": "GEN", "qty": 1, "status": "Zone 1 - Ready", "location": "WS1", "weightClass": "Light", "slots": 1, "note": "ZONE 1 READY: Shell Pecten display plate on clean upper wall shelf"}, {"id": 118, "excel_row": 119, "en": "06B Roller Chains (2.65 m)", "ar": "جنزير 6B (2.65 متر)", "team": "PT", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R3-3", "weightClass": "Medium", "slots": 1, "note": "PT 06B roller chains coiled in labeled bin on Red R3-3"}, {"id": 119, "excel_row": 120, "en": "08B Roller Chains (5.5 m)", "ar": "جنزير 8B (5.5 متر)", "team": "PT", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R3-3", "weightClass": "Medium", "slots": 2, "note": "PT 08B roller chains coiled in labeled bin on Red R3-3"}, {"id": 120, "excel_row": 121, "en": "Aluminum Wheel Hubs (x4)", "ar": "صرة عجل ألومنيوم (4 قطع)", "team": "PT", "qty": 4, "status": "Zone 2 - Repair / Inspection", "location": "R3-2", "weightClass": "Heavy", "slots": 2, "note": "PT aluminum wheel hubs (x4) on lower Red shelf R3-2"}, {"id": 121, "excel_row": 122, "en": "Steel / Iron Wheel Hubs — Fe (x2)", "ar": "صرة عجل حديد (قطعتين)", "team": "PT", "qty": 2, "status": "Zone 2 - Repair / Inspection", "location": "R3-2", "weightClass": "Heavy", "slots": 2, "note": "PT heavy steel wheel hubs (x2) on lower Red shelf R3-2"}, {"id": 122, "excel_row": 123, "en": "Cassette / Casket Freewheels (x2)", "ar": "فريويل / ترس حر (قطعتين)", "team": "PT", "qty": 2, "status": "Zone 2 - Repair / Inspection", "location": "R3-3", "weightClass": "Medium", "slots": 1, "note": "PT freewheels (x2) on Red shelf R3-3"}, {"id": 123, "excel_row": 124, "en": "Drivetrain Sprockets (x5)", "ar": "تروس جنزير (5 قطع)", "team": "PT", "qty": 5, "status": "Zone 2 - Repair / Inspection", "location": "R3-3", "weightClass": "Medium", "slots": 2, "note": "PT drivetrain sprockets (x5) on Red shelf R3-3"}, {"id": 124, "excel_row": 125, "en": "Drivetrain Gears (Assorted — Qty Req.)", "ar": "تروس ميكانيكية متنوعة", "team": "PT", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "R3-3", "weightClass": "Medium", "slots": 1, "note": "PT assorted drivetrain gears on Red shelf R3-3"}, {"id": 125, "excel_row": 126, "en": "Drive / Transmission Shafts (x3)", "ar": "أعمدة نقل حركة (3 قطع)", "team": "PT", "qty": 3, "status": "Zone 2 - Repair / Inspection", "location": "R3-2", "weightClass": "Heavy", "slots": 2, "note": "PT steel drive/transmission shafts (x3) on lower Red shelf R3-2"}, {"id": 126, "excel_row": 127, "en": "External Snap-Ring / Circlip Pliers (x4)", "ar": "بنسة تيل خارجي (4 قطع)", "team": "PT", "qty": 4, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "PT external circlip pliers (x4) on pegboard plier rack"}, {"id": 127, "excel_row": 128, "en": "Internal Snap-Ring / Circlip Pliers (x3)", "ar": "بنسة تيل داخلي (3 قطع)", "team": "PT", "qty": 3, "status": "Zone 2 - Repair / Inspection", "location": "PEGBOARD", "weightClass": "Light", "slots": 1, "note": "PT internal circlip pliers (x3) on pegboard plier rack"}, {"id": 128, "excel_row": 129, "en": "Bearings (Assorted — Qty Req.)", "ar": "رولمان بلي متنوع", "team": "PT", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "B41", "weightClass": "Light", "slots": 2, "note": "Bin B41: PT assorted bearings"}, {"id": 129, "excel_row": 130, "en": "Bushes / Bushings (Assorted — Qty Req.)", "ar": "جلب ميكانيكية متنوعة", "team": "PT", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "B42", "weightClass": "Light", "slots": 2, "note": "Bin B42: PT mechanical bushings"}, {"id": 130, "excel_row": 131, "en": "Drivetrain / Mechanism Covers (x5)", "ar": "أغطية حماية / كفرات (5 قطع)", "team": "PT", "qty": 5, "status": "Zone 2 - Repair / Inspection", "location": "R3-1", "weightClass": "Light", "slots": 2, "note": "PT drivetrain mechanism covers (x5) on Red R3-1"}, {"id": 131, "excel_row": 132, "en": "Shaft Keys — Parallel / Woodruff (Qty Req.)", "ar": "خوابير أعمدة (Keys)", "team": "PT", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "B43", "weightClass": "Light", "slots": 1, "note": "Bin B43: PT parallel & Woodruff shaft keys"}, {"id": 132, "excel_row": 133, "en": "Snap Rings / Circlips (Qty Req.)", "ar": "تيل حجز داخلي وخارجي", "team": "PT", "qty": 1, "status": "Zone 2 - Repair / Inspection", "location": "B44", "weightClass": "Light", "slots": 1, "note": "Bin B44: PT internal & external snap rings/circlips"}, {"id": 133, "excel_row": 134, "en": "Precision Spacers (x2)", "ar": "سبيسرات / فواصل (قطعتين)", "team": "PT", "qty": 2, "status": "Zone 2 - Repair / Inspection", "location": "B45", "weightClass": "Light", "slots": 1, "note": "Bin B45: PT precision spacers (x2)"}, {"id": 134, "excel_row": 135, "en": "Calibration / CVT / Flywheel Weights (x6)", "ar": "أوزان معايرة / ثقل (6 قطع)", "team": "PT", "qty": 6, "status": "Zone 2 - Repair / Inspection", "location": "B46", "weightClass": "Medium", "slots": 2, "note": "Bin B46: PT calibration / CVT / flywheel weights (x6)"}]};
+
+const TEAM_META = {
+  BC:  { name: 'Body & Chassis', ar: 'الشاسيه والبودي', hex: '#CA8A04', bg: '#FEF9C3', text: '#713F12', border: '#EAB308' },
+  EN:  { name: 'Engine', ar: 'المحرك', hex: '#EA580C', bg: '#FFEDD5', text: '#7C2D12', border: '#F97316' },
+  PT:  { name: 'Power Transmission', ar: 'نقل الحركة', hex: '#DC2626', bg: '#FEE2E2', text: '#7F1D1D', border: '#EF4444' },
+  BR:  { name: 'Brakes', ar: 'الفرامل', hex: '#2563EB', bg: '#DBEAFE', text: '#1E3A8A', border: '#3B82F6' },
+  ST:  { name: 'Steering', ar: 'التوجيه', hex: '#059669', bg: '#D1FAE5', text: '#064E3B', border: '#10B981' },
+  GEN: { name: 'General Workshop', ar: 'الورشة العامة', hex: '#475569', bg: '#F1F5F9', text: '#1E293B', border: '#94A3B8' }
+};
+
+const WEIGHT_RANK = { Light: 1, Medium: 2, Heavy: 3, Hazardous: 2 };
+const STORAGE_KEY = 'cuert_workshop_5s_v1';
+
+// App State
+let state = {
+  locations: JSON.parse(JSON.stringify(INITIAL_DATA.locations)),
+  items: JSON.parse(JSON.stringify(INITIAL_DATA.items)),
+  adminUnlocked: false,
+  selectedLocation: null,
+  selectedItemId: null,
+  teamFilter: 'ALL',
+  statusFilter: 'ALL',
+  searchQuery: '',
+  mapTab: 'all',
+  pendingOverrideAction: null
+};
+
+// Safe LocalStorage Load/Save
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.items) && parsed.items.length > 0) {
+        state.items = parsed.items;
+      }
+      if (typeof parsed.adminUnlocked === 'boolean') {
+        state.adminUnlocked = parsed.adminUnlocked;
+      }
+    }
+  } catch (e) { /* sandbox storage fallback */ }
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      items: state.items,
+      adminUnlocked: state.adminUnlocked
+    }));
+  } catch (e) { /* ignore */ }
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add('hidden'), 3200);
+}
+
+function isLocationLocked(code) {
+  const loc = state.locations.find(l => l.code === code);
+  return !!(loc && loc.locked && !state.adminUnlocked);
+}
+
+function getLocationStats(code) {
+  const loc = state.locations.find(l => l.code === code);
+  const items = state.items.filter(it => it.location === code);
+  const usedSlots = items.reduce((s, it) => s + (Number(it.slots) || 1), 0);
+  const maxSlots = loc ? loc.maxSlots : 8;
+  const pct = maxSlots > 0 ? Math.round((usedSlots / maxSlots) * 100) : 0;
+  const maxW = loc ? (WEIGHT_RANK[loc.maxWeight] || 2) : 2;
+  const weightViolation = items.some(it => (WEIGHT_RANK[it.weightClass] || 1) > maxW);
+  const overfill = usedSlots > maxSlots;
+  let barColor = 'bg-emerald-500';
+  if (overfill || weightViolation) barColor = 'bg-rose-600';
+  else if (pct >= 75) barColor = 'bg-amber-500';
+  return { loc, items, usedSlots, maxSlots, pct, weightViolation, overfill, barColor };
+}
+
+function validateMove(item, targetCode) {
+  if (targetCode === 'UNASSIGNED') return { ok: true };
+  if (isLocationLocked(targetCode)) {
+    return { blocked: true, reason: `Location ${targetCode} is strictly reserved & locked. Enable the "Admin Unlock" toggle in the header if you want to override.` };
+  }
+  const loc = state.locations.find(l => l.code === targetCode);
+  if (!loc) return { blocked: true, reason: `Unknown location ${targetCode}.` };
+  const currentItems = state.items.filter(it => it.location === targetCode && it.id !== item.id);
+  const newSlots = currentItems.reduce((s, it) => s + (Number(it.slots) || 1), 0) + (Number(item.slots) || 1);
+  const warnings = [];
+  if (newSlots > loc.maxSlots) {
+    warnings.push(`Overfill Alert: ${targetCode} will hold ${newSlots}/${loc.maxSlots} slots (${Math.round(100 * newSlots / loc.maxSlots)}%).`);
+  }
+  const itemRank = WEIGHT_RANK[item.weightClass] || 1;
+  const locRank = WEIGHT_RANK[loc.maxWeight] || 2;
+  if (itemRank > locRank) {
+    warnings.push(`Ergonomic Weight Alert: Moving a ${item.weightClass} item onto ${targetCode} (rated max ${loc.maxWeight}). Heavy items belong on floor or lowest shelves.`);
+  }
+  if (warnings.length > 0) {
+    return { warning: true, reason: warnings.join(' ') };
+  }
+  return { ok: true };
+}
+
+function attemptReassign(itemId, targetCode) {
+  const item = state.items.find(it => it.id === itemId);
+  if (!item || item.location === targetCode) return;
+  const check = validateMove(item, targetCode);
+  if (check.blocked) {
+    showToast('🔒 ' + check.reason);
+    renderInventoryList();
+    return;
+  }
+  if (check.warning) {
+    openWarnModal('Capacity / Safety Warning', check.reason, () => {
+      executeReassign(itemId, targetCode);
+    });
+    renderInventoryList();
+    return;
+  }
+  executeReassign(itemId, targetCode);
+}
+
+function executeReassign(itemId, targetCode) {
+  const item = state.items.find(it => it.id === itemId);
+  if (!item) return;
+  item.location = targetCode;
+  state.selectedItemId = itemId;
+  if (targetCode !== 'UNASSIGNED') {
+    state.selectedLocation = targetCode;
+  } else if (state.selectedLocation && state.selectedLocation !== 'UNASSIGNED') {
+    state.selectedLocation = null;
+  }
+  saveState();
+  renderAll();
+  if (targetCode !== 'UNASSIGNED') {
+    pulseLocation(targetCode);
+    showToast(`Moved "${item.en}" → ${targetCode}`);
+  } else {
+    showToast(`Unassigned "${item.en}"`);
+  }
+}
+
+function pulseLocation(code) {
+  const el = document.querySelector(`[data-code="${code}"]`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  el.classList.remove('pulse-highlight');
+  void el.offsetWidth;
+  el.classList.add('pulse-highlight');
+}
+
+function openWarnModal(title, message, onOverride) {
+  document.getElementById('warnTitle').textContent = title;
+  document.getElementById('warnMessage').textContent = message;
+  state.pendingOverrideAction = onOverride;
+  document.getElementById('warnModal').classList.remove('hidden');
+}
+
+// Render a single location tile
+function buildTileInnerHTML(code, compact = false) {
+  const stats = getLocationStats(code);
+  const loc = stats.loc;
+  const locked = isLocationLocked(code);
+  const tm = TEAM_META[loc.team] || TEAM_META.GEN;
+
+  if (locked) {
+    return `
+      <div class="flex items-center justify-between gap-1">
+        <span class="mono font-bold text-xs text-slate-800">${code}</span>
+        <span class="text-[10px] font-bold text-rose-700">🔒 LOCKED</span>
+      </div>
+      <div class="text-[10px] text-slate-600 mt-1">Reserved (Excluded)</div>
+    `;
+  }
+
+  // Split tape bar for R2-4 (BR Blue + ST Green)
+  const tapeBar = code === 'R2-4'
+    ? `<div class="h-1.5 w-full rounded-full overflow-hidden flex mb-1"><div class="w-1/2 bg-blue-600"></div><div class="w-1/2 bg-emerald-600"></div></div>`
+    : `<div class="h-1.5 w-full rounded-full mb-1" style="background:${tm.hex}"></div>`;
+
+  // Mini 4x6 grid preview for B1-B4
+  let extra = '';
+  if (code === 'B1-B4') {
+    extra = `<div class="grid grid-cols-6 gap-0.5 my-1">${'<div class="b-grid-cell"></div>'.repeat(24)}</div>`;
+  } else if (code === 'PEGBOARD') {
+    extra = `<div class="text-[10px] text-slate-600 mt-0.5">Shadow Board · Hand Tools</div>`;
+  } else if (code === 'R5') {
+    extra = `<div class="text-[10px] text-slate-600 mt-0.5">Overhead Tire/Rim Rack</div>`;
+  }
+
+  const alertIcon = (stats.overfill || stats.weightViolation) ? '<span class="text-rose-600 font-bold" title="Capacity or weight alert">⚠️</span>' : '';
+  const capPct = Math.min(100, stats.pct);
+
+  return `
+    ${tapeBar}
+    <div class="flex items-center justify-between gap-1">
+      <span class="mono font-bold ${compact ? 'text-[11px]' : 'text-xs'} text-slate-900">${code}</span>
+      <span class="mono text-[10px] font-semibold text-slate-600">${alertIcon}${stats.items.length}</span>
+    </div>
+    ${extra}
+    <div class="mt-1 w-full h-1.5 bg-slate-200/80 rounded-full overflow-hidden">
+      <div class="h-full ${stats.barColor} transition-all duration-300" style="width:${capPct}%"></div>
+    </div>
+  `;
+}
+
+function attachTileEvents(el, code) {
+  el.onclick = () => {
+    state.selectedLocation = (state.selectedLocation === code) ? null : code;
+    renderAll();
+  };
+  el.ondragover = (e) => {
+    e.preventDefault();
+    el.classList.add('drag-over');
+  };
+  el.ondragleave = () => el.classList.remove('drag-over');
+  el.ondrop = (e) => {
+    e.preventDefault();
+    el.classList.remove('drag-over');
+    const itemId = Number(e.dataTransfer.getData('text/plain'));
+    if (itemId) attemptReassign(itemId, code);
+  };
+}
+
+function styleTileElement(el, code, compact = false) {
+  const stats = getLocationStats(code);
+  const locked = isLocationLocked(code);
+  const tm = TEAM_META[stats.loc.team] || TEAM_META.GEN;
+  el.innerHTML = buildTileInnerHTML(code, compact);
+  el.classList.toggle('selected', state.selectedLocation === code);
+  el.classList.toggle('locked-hatch', locked);
+  if (locked) {
+    el.style.backgroundColor = '';
+    el.style.borderColor = '#94A3B8';
+  } else if (stats.overfill || stats.weightViolation) {
+    el.style.backgroundColor = '#FFF1F2';
+    el.style.borderColor = '#E11D48';
+  } else {
+    el.style.backgroundColor = stats.items.length > 0 ? tm.bg : '#FFFFFF';
+    el.style.borderColor = stats.items.length > 0 ? tm.border : '#CBD5E1';
+  }
+  attachTileEvents(el, code);
+}
+
+function renderMap() {
+  // Rack columns
+  const rackDefs = {
+    R4: ['R4-T','R4-7','R4-6','R4-5','R4-4','R4-3','R4-2','R4-1'],
+    R3: ['R3-T','R3-7','R3-6','R3-5','R3-4','R3-3','R3-2','R3-1'],
+    R2: ['R2-T','R2-4','R2-3','R2-2','R2-1','R2-F'],
+    R1: ['R1-T','R1-7','R1-6','R1-5','R1-4','R1-3','R1-2','R1-1']
+  };
+  for (const [rack, codes] of Object.entries(rackDefs)) {
+    const container = document.getElementById('rack-' + rack);
+    container.innerHTML = '';
+    codes.forEach(code => {
+      const div = document.createElement('div');
+      div.className = 'loc-tile rounded-md border px-2 py-1.5';
+      div.dataset.code = code;
+      styleTileElement(div, code, true);
+      container.appendChild(div);
+    });
+  }
+
+  // Standalone tiles
+  const standalone = ['C1','R5','PEGBOARD','WS2','WS1','T5','D2-1','D2-2','TS5','T4','D1-1','D1-2','D1-3','TS4','T3','TS3','T2','TS2','T1','TS1'];
+  standalone.forEach(code => {
+    const el = document.getElementById('slot-' + code);
+    if (el) styleTileElement(el, code, ['D1-1','D1-2','D1-3','D2-1','D2-2','WS1','WS2'].includes(code));
+  });
+
+  // Render 4x6 interactive Parts Bin Grid (B11..B46)
+  const binGrid = document.getElementById('binGrid');
+  if (binGrid) {
+    binGrid.innerHTML = '';
+    for (let r = 1; r <= 4; r++) {
+      for (let c = 1; c <= 6; c++) {
+        const bcode = `B${r}${c}`;
+        const stats = getLocationStats(bcode);
+        const div = document.createElement('div');
+        div.className = 'loc-tile rounded border px-1 py-1 text-center';
+        div.dataset.code = bcode;
+        div.title = `${bcode}: ${stats.items.length} item(s) (${stats.usedSlots}/${stats.maxSlots} slots)`;
+        const hasItems = stats.items.length > 0;
+        div.style.backgroundColor = (stats.overfill || stats.weightViolation) ? '#FFE4E6' : (hasItems ? '#1D4ED8' : '#DBEAFE');
+        div.style.borderColor = (stats.overfill || stats.weightViolation) ? '#E11D48' : (hasItems ? '#1E3A8A' : '#93C5FD');
+        div.style.color = (stats.overfill || stats.weightViolation) ? '#9F1239' : (hasItems ? '#FFFFFF' : '#1E3A8A');
+        div.classList.toggle('selected', state.selectedLocation === bcode);
+        div.innerHTML = `<div class="mono text-[10px] font-bold leading-tight">${bcode}</div><div class="text-[9px] leading-none opacity-90">${stats.items.length}</div>`;
+        attachTileEvents(div, bcode);
+        binGrid.appendChild(div);
+      }
+    }
+  }
+
+  // Map Tab Visibility
+  document.getElementById('mapSectionRacks').classList.toggle('hidden', state.mapTab === 'benches');
+  document.getElementById('mapSectionBenches').classList.toggle('hidden', state.mapTab === 'racks');
+}
+
+function renderInspector() {
+  const code = state.selectedLocation;
+  const details = document.getElementById('inspDetails');
+  const clearBtn = document.getElementById('btnClearLocFilter');
+  const teamBadge = document.getElementById('inspTeamBadge');
+  const lockBadge = document.getElementById('inspLockBadge');
+
+  if (!code || code === 'UNASSIGNED') {
+    document.getElementById('inspCode').textContent = code === 'UNASSIGNED' ? 'Unassigned Queue' : 'Workshop Overview';
+    document.getElementById('inspName').textContent = code === 'UNASSIGNED'
+      ? 'Showing items not yet assigned to any workshop code. Drag any row onto a shelf or pick a code from its dropdown.'
+      : 'Click any shelf, bin, drawer, or workbench on the map to inspect its load and filter items.';
+    details.classList.add('hidden');
+    clearBtn.classList.toggle('hidden', code !== 'UNASSIGNED');
+    teamBadge.classList.add('hidden');
+    lockBadge.classList.add('hidden');
+    return;
+  }
+  if (false) {
+    document.getElementById('inspName').textContent = 'Click any shelf, bin, drawer, or workbench on the map to inspect its load and filter items.';
+    details.classList.add('hidden');
+    clearBtn.classList.add('hidden');
+    teamBadge.classList.add('hidden');
+    lockBadge.classList.add('hidden');
+    return;
+  }
+
+  const stats = getLocationStats(code);
+  const loc = stats.loc;
+  const tm = TEAM_META[loc.team] || TEAM_META.GEN;
+  const locked = isLocationLocked(code);
+
+  document.getElementById('inspCode').textContent = code;
+  document.getElementById('inspName').textContent = `${loc.name} · ${stats.items.length} assigned item(s)`;
+  teamBadge.textContent = `${loc.team} — ${tm.name}`;
+  teamBadge.style.backgroundColor = tm.bg;
+  teamBadge.style.color = tm.text;
+  teamBadge.classList.remove('hidden');
+  lockBadge.classList.toggle('hidden', !locked);
+  clearBtn.classList.remove('hidden');
+  details.classList.remove('hidden');
+
+  document.getElementById('inspCapText').textContent = `${stats.usedSlots} / ${stats.maxSlots} slots (${stats.pct}%)`;
+  const bar = document.getElementById('inspCapBar');
+  bar.style.width = `${Math.min(100, stats.pct)}%`;
+  bar.className = `h-full rounded-full transition-all duration-300 ${stats.barColor}`;
+  document.getElementById('inspWeight').textContent = loc.maxWeight;
+
+  const alertEl = document.getElementById('inspAlertBadge');
+  if (locked) {
+    alertEl.innerHTML = `<span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">Locked / Reserved</span>`;
+  } else if (stats.overfill || stats.weightViolation) {
+    const msgs = [];
+    if (stats.overfill) msgs.push('Overfilled');
+    if (stats.weightViolation) msgs.push('Weight Exceeded');
+    alertEl.innerHTML = `<span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">⚠️ ${msgs.join(' & ')}</span>`;
+  } else if (stats.pct >= 75) {
+    alertEl.innerHTML = `<span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">Near Capacity</span>`;
+  } else {
+    alertEl.innerHTML = `<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">Healthy Load</span>`;
+  }
+
+  document.getElementById('inspRationale').textContent = loc.rationale;
+  const preview = document.getElementById('inspItemsPreview');
+  preview.innerHTML = stats.items.length === 0
+    ? '<span class="text-xs text-slate-400 italic">No items currently assigned to this location.</span>'
+    : stats.items.map(it => `<span class="text-[11px] bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md text-slate-700">${escapeHtml(it.en)} <strong class="mono">×${it.qty}</strong></span>`).join('');
+}
+
+function renderTeamPills() {
+  const bar = document.getElementById('teamFilterBar');
+  const teams = ['ALL', 'GEN', 'BC', 'PT', 'EN', 'BR', 'ST'];
+  bar.innerHTML = '';
+  teams.forEach(t => {
+    const cnt = t === 'ALL' ? state.items.length : state.items.filter(i => i.team === t).length;
+    const active = state.teamFilter === t;
+    const btn = document.createElement('button');
+    btn.className = `px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}`;
+    if (t !== 'ALL') {
+      btn.innerHTML = `<span class="inline-block w-2 h-2 rounded-full mr-1" style="background:${TEAM_META[t].hex}"></span>${t} (${cnt})`;
+    } else {
+      btn.textContent = `All (${cnt})`;
+    }
+    btn.onclick = () => { state.teamFilter = t; renderInventoryList(); renderTeamPills(); };
+    bar.appendChild(btn);
+  });
+}
+
+function getFilteredItems() {
+  const q = state.searchQuery.trim().toLowerCase();
+  return state.items.filter(it => {
+    if (state.teamFilter !== 'ALL' && it.team !== state.teamFilter) return false;
+    if (state.statusFilter !== 'ALL' && it.status !== state.statusFilter) return false;
+    if (state.selectedLocation && it.location !== state.selectedLocation) return false;
+    if (q) {
+      const hay = `${it.en} ${it.ar} ${it.location} ${it.team} ${it.note || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function buildLocOptionsHTML(selectedCode) {
+  const unOpt = `<option value="UNASSIGNED" ${selectedCode === 'UNASSIGNED' ? 'selected' : ''}>— Unassigned —</option>`;
+  return unOpt + state.locations.map(l => {
+    const locked = isLocationLocked(l.code);
+    return `<option value="${l.code}" ${l.code === selectedCode ? 'selected' : ''} ${locked ? 'disabled' : ''}>${l.code}${locked ? ' (LOCKED)' : ''}</option>`;
+  }).join('');
+}
+
+function renderInventoryList() {
+  const list = document.getElementById('inventoryList');
+  const filtered = getFilteredItems();
+  document.getElementById('shownCount').textContent = filtered.length;
+  document.getElementById('totalCountSmall').textContent = state.items.length;
+
+  if (filtered.length === 0) {
+    list.innerHTML = `<div class="p-8 text-center text-xs text-slate-400">No items match the current filters.</div>`;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  filtered.forEach(it => {
+    const tm = TEAM_META[it.team] || TEAM_META.GEN;
+    const isReady = it.status.includes('Ready');
+    const row = document.createElement('div');
+    row.className = `item-row p-3 hover:bg-slate-50 transition flex flex-col gap-1.5 ${state.selectedItemId === it.id ? 'active-item' : ''}`;
+    row.draggable = true;
+    row.ondragstart = (e) => {
+      e.dataTransfer.setData('text/plain', String(it.id));
+      state.selectedItemId = it.id;
+    };
+
+    row.innerHTML = `
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0 flex-1 cursor-pointer item-focus">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded" style="background:${tm.bg};color:${tm.text}">${it.team}</span>
+            <span class="text-xs font-semibold text-slate-900 truncate">${escapeHtml(it.en)}</span>
+          </div>
+          <div class="text-xs text-slate-600 ar mt-0.5" dir="rtl">${escapeHtml(it.ar)}</div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <select class="loc-select mono text-[11px] font-bold px-1.5 py-1 rounded-md border border-slate-300 bg-white text-slate-800" title="Reassign location">
+            ${buildLocOptionsHTML(it.location)}
+          </select>
+          <button class="btn-edit text-slate-400 hover:text-teal-700 p-1 rounded" title="Edit item">✏️</button>
+        </div>
+      </div>
+      <div class="flex items-center justify-between text-[11px] text-slate-500">
+        <div class="flex items-center gap-2">
+          <span class="mono">Qty: <strong>${it.qty}</strong></span>
+          <span>·</span>
+          <span>${it.weightClass} (${it.slots}u)</span>
+          <span>·</span>
+          <span class="${isReady ? 'text-emerald-700 font-semibold' : 'text-amber-700'}">${isReady ? 'Zone 1 Ready' : 'Zone 2 Repair'}</span>
+        </div>
+        ${it.location === 'UNASSIGNED' ? '<span class="text-amber-600 font-semibold">Drag to shelf →</span>' : '<button class="btn-locate text-teal-700 hover:underline font-medium">📍 Locate</button>'}
+      </div>
+    `;
+
+    row.querySelector('.item-focus').onclick = () => {
+      state.selectedItemId = it.id;
+      pulseLocation(it.location);
+      renderInventoryList();
+    };
+    const locBtn = row.querySelector('.btn-locate');
+    if (locBtn) locBtn.onclick = () => {
+      state.selectedItemId = it.id;
+      state.selectedLocation = it.location;
+      renderAll();
+      pulseLocation(it.location);
+    };
+    row.querySelector('.loc-select').onchange = (e) => {
+      attemptReassign(it.id, e.target.value);
+    };
+    row.querySelector('.btn-edit').onclick = () => openItemModal(it);
+    frag.appendChild(row);
+  });
+
+  list.innerHTML = '';
+  list.appendChild(frag);
+}
+
+function renderKPIs() {
+  document.getElementById('kpiTotal').textContent = state.items.length;
+  document.getElementById('kpiReady').textContent = state.items.filter(i => i.status.includes('Ready')).length;
+  document.getElementById('kpiRepair').textContent = state.items.filter(i => !i.status.includes('Ready')).length;
+
+  let alerts = 0;
+  state.locations.forEach(l => {
+    const s = getLocationStats(l.code);
+    if (s.overfill || s.weightViolation) alerts++;
+  });
+  const el = document.getElementById('kpiAlerts');
+  el.textContent = alerts;
+  el.className = `mono text-sm ${alerts > 0 ? 'text-rose-600 font-bold' : 'text-emerald-700'}`;
+  const unCount = state.items.filter(i => !i.location || i.location === 'UNASSIGNED').length;
+  const unEl = document.getElementById('kpiUnassigned');
+  if (unEl) {
+    unEl.textContent = unCount;
+    unEl.className = `mono text-sm ${unCount > 0 ? 'text-amber-700 font-bold' : 'text-slate-900'}`;
+  }
+
+  // Admin toggle UI
+  const toggle = document.getElementById('adminUnlockToggle');
+  toggle.checked = state.adminUnlocked;
+  const lbl = document.getElementById('adminUnlockLabel');
+  lbl.textContent = state.adminUnlocked ? '🔓 C1 & D2-1 Unlocked' : '🔒 C1 & D2-1 Locked';
+  lbl.className = state.adminUnlocked ? 'text-emerald-300' : 'text-amber-300';
+}
+
+function renderAll() {
+  renderKPIs();
+  renderMap();
+  renderInspector();
+  renderTeamPills();
+  renderInventoryList();
+}
+
+// Add/Edit Modal Logic
+function openItemModal(item = null) {
+  document.getElementById('fLoc').innerHTML = buildLocOptionsHTML(item ? item.location : (state.selectedLocation || 'R1-4'));
+  if (item) {
+    document.getElementById('itemModalTitle').textContent = `Edit Item #${item.id}`;
+    document.getElementById('editItemId').value = item.id;
+    document.getElementById('fEn').value = item.en;
+    document.getElementById('fAr').value = item.ar;
+    document.getElementById('fTeam').value = item.team;
+    document.getElementById('fQty').value = item.qty;
+    document.getElementById('fSlots').value = item.slots || 1;
+    document.getElementById('fWeight').value = item.weightClass || 'Medium';
+    document.getElementById('fStatus').value = item.status;
+    document.getElementById('fNote').value = item.note || '';
+    document.getElementById('btnDeleteItem').classList.remove('hidden');
+  } else {
+    document.getElementById('itemModalTitle').textContent = 'Add New Workshop Item';
+    document.getElementById('editItemId').value = '';
+    document.getElementById('fEn').value = '';
+    document.getElementById('fAr').value = '';
+    document.getElementById('fTeam').value = 'GEN';
+    document.getElementById('fQty').value = 1;
+    document.getElementById('fSlots').value = 1;
+    document.getElementById('fWeight').value = 'Medium';
+    document.getElementById('fStatus').value = 'Zone 1 - Ready';
+    document.getElementById('fNote').value = '';
+    document.getElementById('btnDeleteItem').classList.add('hidden');
+  }
+  document.getElementById('itemModal').classList.remove('hidden');
+}
+
+function saveItemFromForm(e) {
+  e.preventDefault();
+  const editId = document.getElementById('editItemId').value;
+  const payload = {
+    id: editId ? Number(editId) : (Math.max(0, ...state.items.map(i => i.id)) + 1),
+    en: document.getElementById('fEn').value.trim(),
+    ar: document.getElementById('fAr').value.trim() || document.getElementById('fEn').value.trim(),
+    team: document.getElementById('fTeam').value,
+    qty: Math.max(1, Number(document.getElementById('fQty').value) || 1),
+    slots: Math.max(1, Number(document.getElementById('fSlots').value) || 1),
+    location: document.getElementById('fLoc').value,
+    weightClass: document.getElementById('fWeight').value,
+    status: document.getElementById('fStatus').value,
+    note: document.getElementById('fNote').value.trim()
+  };
+
+  const commit = () => {
+    if (editId) {
+      const idx = state.items.findIndex(i => i.id === Number(editId));
+      if (idx >= 0) state.items[idx] = payload;
+    } else {
+      state.items.unshift(payload);
+    }
+    state.selectedLocation = payload.location;
+    state.selectedItemId = payload.id;
+    document.getElementById('itemModal').classList.add('hidden');
+    saveState();
+    renderAll();
+    pulseLocation(payload.location);
+    showToast(editId ? `Updated "${payload.en}"` : `Added "${payload.en}" → ${payload.location}`);
+  };
+
+  const check = validateMove(payload, payload.location);
+  if (check.blocked) {
+    showToast('🔒 ' + check.reason);
+    return;
+  }
+  if (check.warning) {
+    openWarnModal('Capacity / Safety Warning', check.reason, commit);
+    return;
+  }
+  commit();
+}
+
+// Printable 5S Labels
+function renderLabelsModal() {
+  const zf = document.getElementById('labelZoneFilter').value;
+  const grid = document.getElementById('labelsPreviewGrid');
+  const printArea = document.getElementById('print-labels-area');
+
+  const locs = state.locations.filter(l => {
+    if (zf !== 'ALL' && l.zone !== zf) return false;
+    return true;
+  });
+
+  const cardsHtml = locs.map(l => {
+    const stats = getLocationStats(l.code);
+    const tm = TEAM_META[l.team] || TEAM_META.GEN;
+    const locked = isLocationLocked(l.code);
+    const itemsText = locked
+      ? 'RESERVED — DO NOT STORE ITEMS'
+      : (stats.items.length === 0 ? 'Open / Reserve Capacity' : stats.items.slice(0, 4).map(i => i.en).join(' · ') + (stats.items.length > 4 ? ` (+${stats.items.length - 4} more)` : ''));
+
+    return `
+      <div class="print-label-card bg-white rounded-lg border-2 border-slate-900 overflow-hidden shadow-xs">
+        <div class="px-3 py-1.5 flex items-center justify-between text-white" style="background:${locked ? '#475569' : tm.hex}">
+          <span class="mono font-bold text-base">${l.code}</span>
+          <span class="text-xs font-bold">${locked ? 'LOCKED' : `${l.team} · ${tm.ar}`}</span>
+        </div>
+        <div class="p-2.5 text-xs">
+          <div class="font-bold text-slate-900">${escapeHtml(l.name)}</div>
+          <div class="text-[11px] text-slate-600 mt-1 line-clamp-2">${escapeHtml(itemsText)}</div>
+          <div class="mt-2 pt-1.5 border-t border-slate-200 flex justify-between mono text-[10px] text-slate-500">
+            <span>MAX: ${l.maxWeight}</span>
+            <span>SLOTS: ${stats.usedSlots}/${l.maxSlots}</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  grid.innerHTML = cardsHtml;
+  printArea.innerHTML = cardsHtml;
+}
+
+// Export Helpers
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportCSV() {
+  const headers = ['ID', 'Location', 'الاسم (EN)', 'الاسم (AR)', 'التيم', 'الكمية', 'التصنيف', 'WeightClass', 'Slots', 'Note'];
+  const rows = state.items.map(it => [
+    it.id, it.location, it.en, it.ar, it.team, it.qty, it.status, it.weightClass, it.slots, it.note || ''
+  ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
+  const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+  downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), 'CUERT_Workshop_5S_Inventory.csv');
+  showToast('Exported UTF-8 CSV (Arabic-compatible)');
+}
+
+function exportJSON() {
+  const payload = JSON.stringify({ exportedAt: new Date().toISOString(), locations: state.locations, items: state.items }, null, 2);
+  downloadBlob(new Blob([payload], { type: 'application/json' }), 'CUERT_Workshop_5S_Backup.json');
+  showToast('Exported JSON backup');
+}
+
+function exportXLSX() {
+  if (typeof XLSX === 'undefined') {
+    exportCSV();
+    return;
+  }
+  const rows = state.items.map(it => ({
+    'ID': it.id,
+    'Location Code': it.location,
+    'الاسم (EN)': it.en,
+    'الاسم (AR)': it.ar,
+    'التيم': it.team,
+    'الكمية': it.qty,
+    'التصنيف': it.status,
+    'Weight Class': it.weightClass,
+    'Slots': it.slots,
+    'Placement Note': it.note || ''
+  }));
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, '5S Inventory');
+  XLSX.writeFile(wb, 'CUERT_Workshop_5S_Inventory.xlsx');
+  showToast('Exported Excel (.xlsx) workbook');
+}
+
+function handleImportFile(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const ext = file.name.split('.').pop().toLowerCase();
+  const reader = new FileReader();
+
+  if (ext === 'json') {
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        const imported = Array.isArray(parsed) ? parsed : parsed.items;
+        if (!Array.isArray(imported) || imported.length === 0) throw new Error('Invalid JSON structure');
+        state.items = imported.map((it, idx) => ({
+          id: it.id || idx + 1,
+          en: it.en || 'Unnamed Item',
+          ar: it.ar || it.en || '',
+          team: TEAM_META[it.team] ? it.team : 'GEN',
+          qty: Number(it.qty) || 1,
+          status: it.status || 'Zone 2 - Repair / Inspection',
+          location: state.locations.some(l => l.code === it.location) ? it.location : 'R1-4',
+          weightClass: it.weightClass || 'Medium',
+          slots: Number(it.slots) || 1,
+          note: it.note || ''
+        }));
+        saveState();
+        renderAll();
+        document.getElementById('ioModal').classList.add('hidden');
+        showToast(`Imported ${state.items.length} items from JSON`);
+      } catch (err) {
+        showToast('Import failed: invalid JSON file');
+      }
+    };
+    reader.readAsText(file);
+  } else if ((ext === 'xlsx' || ext === 'xls' || ext === 'csv') && typeof XLSX !== 'undefined') {
+    reader.onload = () => {
+      try {
+        const wb = XLSX.read(new Uint8Array(reader.result), { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(ws);
+        if (!rows.length) throw new Error('Empty sheet');
+        state.items = rows.map((r, idx) => {
+          const team = String(r['التيم'] || r['Team'] || 'GEN').trim();
+          const loc = String(r['Location Code'] || r['Location'] || 'R1-4').trim();
+          return {
+            id: Number(r['ID']) || idx + 1,
+            en: String(r['الاسم (EN)'] || r['EN'] || r['Name'] || 'Unnamed').trim(),
+            ar: String(r['الاسم (AR)'] || r['AR'] || '').trim(),
+            team: TEAM_META[team] ? team : 'GEN',
+            qty: Number(r['الكمية'] || r['Qty'] || 1) || 1,
+            status: String(r['التصنيف'] || r['Status'] || 'Zone 2 - Repair / Inspection').trim(),
+            location: state.locations.some(l => l.code === loc) ? loc : 'R1-4',
+            weightClass: String(r['Weight Class'] || r['WeightClass'] || 'Medium').trim(),
+            slots: Number(r['Slots']) || 1,
+            note: String(r['Placement Note'] || r['Note'] || '').trim()
+          };
+        });
+        saveState();
+        renderAll();
+        document.getElementById('ioModal').classList.add('hidden');
+        showToast(`Imported ${state.items.length} items from ${file.name}`);
+      } catch (err) {
+        showToast('Import failed: check column headers');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  } else {
+    showToast('Please upload a .json, .csv, or .xlsx file');
+  }
+  e.target.value = '';
+}
+
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+}
+
+// Wire Events
+document.addEventListener('DOMContentLoaded', () => {
+  loadState();
+  renderAll();
+
+  document.getElementById('searchInput').addEventListener('input', (e) => {
+    state.searchQuery = e.target.value;
+    renderInventoryList();
+  });
+  document.getElementById('statusFilter').addEventListener('change', (e) => {
+    state.statusFilter = e.target.value;
+    renderInventoryList();
+  });
+  document.getElementById('btnClearLocFilter').addEventListener('click', () => {
+    state.selectedLocation = null;
+    renderAll();
+  });
+  document.getElementById('adminUnlockToggle').addEventListener('change', (e) => {
+    state.adminUnlocked = e.target.checked;
+    saveState();
+    renderAll();
+    showToast(state.adminUnlocked ? 'Admin Mode: C1 & D2-1 unlocked' : 'Reserved Mode: C1 & D2-1 locked');
+  });
+
+  document.querySelectorAll('.map-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.mapTab = btn.dataset.maptab;
+      document.querySelectorAll('.map-tab').forEach(b => {
+        const on = b.dataset.maptab === state.mapTab;
+        b.className = `map-tab px-2.5 py-1 rounded-md ${on ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`;
+      });
+      renderMap();
+    });
+  });
+
+  // Modals
+  document.getElementById('btnAddItem').addEventListener('click', () => openItemModal(null));
+  document.getElementById('closeItemModal').addEventListener('click', () => document.getElementById('itemModal').classList.add('hidden'));
+  document.getElementById('cancelItemModal').addEventListener('click', () => document.getElementById('itemModal').classList.add('hidden'));
+  document.getElementById('itemForm').addEventListener('submit', saveItemFromForm);
+  document.getElementById('btnDeleteItem').addEventListener('click', () => {
+    const id = Number(document.getElementById('editItemId').value);
+    state.items = state.items.filter(i => i.id !== id);
+    document.getElementById('itemModal').classList.add('hidden');
+    saveState();
+    renderAll();
+    showToast('Item removed from inventory');
+  });
+
+  document.getElementById('warnCancel').addEventListener('click', () => {
+    state.pendingOverrideAction = null;
+    document.getElementById('warnModal').classList.add('hidden');
+  });
+  document.getElementById('warnOverride').addEventListener('click', () => {
+    const fn = state.pendingOverrideAction;
+    state.pendingOverrideAction = null;
+    document.getElementById('warnModal').classList.add('hidden');
+    if (fn) fn();
+  });
+
+  document.getElementById('btnExportMenu').addEventListener('click', () => document.getElementById('ioModal').classList.remove('hidden'));
+  document.getElementById('closeIoModal').addEventListener('click', () => document.getElementById('ioModal').classList.add('hidden'));
+  document.getElementById('btnExpCsv').addEventListener('click', exportCSV);
+  document.getElementById('btnExpJson').addEventListener('click', exportJSON);
+  document.getElementById('btnExpXlsx').addEventListener('click', exportXLSX);
+  document.getElementById('fileImportInput').addEventListener('change', handleImportFile);
+
+  document.getElementById('btnPrintLabels').addEventListener('click', () => {
+    renderLabelsModal();
+    document.getElementById('labelsModal').classList.remove('hidden');
+  });
+  document.getElementById('closeLabelsModal').addEventListener('click', () => document.getElementById('labelsModal').classList.add('hidden'));
+  document.getElementById('labelZoneFilter').addEventListener('change', renderLabelsModal);
+  document.getElementById('btnTriggerPrint').addEventListener('click', () => window.print());
+
+  document.getElementById('btnUnassignAll').addEventListener('click', () => {
+    openWarnModal(
+      'Unassign All Items?',
+      'This will clear every location assignment so all racks, shelves, bins, and benches start empty (0 assigned). You can still restore the recommended 5S layout anytime by clicking "Default 5S".',
+      () => {
+        state.items.forEach(it => { it.location = 'UNASSIGNED'; });
+        state.selectedLocation = null;
+        state.selectedItemId = null;
+        saveState();
+        renderAll();
+        showToast('🧹 All items unassigned — workshop shelves are now empty');
+      }
+    );
+  });
+  document.getElementById('btnFilterUnassigned').addEventListener('click', () => {
+    state.selectedLocation = (state.selectedLocation === 'UNASSIGNED') ? null : 'UNASSIGNED';
+    renderAll();
+  });
+  document.getElementById('btnResetDefault').addEventListener('click', () => {
+    openWarnModal('Reset to Default 5S Plan?', 'This will restore all 134 original items and their default 5S rack assignments, discarding unsaved local edits.', () => {
+      state.items = JSON.parse(JSON.stringify(INITIAL_DATA.items));
+      state.adminUnlocked = false;
+      state.selectedLocation = null;
+      saveState();
+      renderAll();
+      showToast('Restored default 134-item 5S workshop plan');
+    });
+  });
+});
+
+// --- ONLINE TEAM SYNC (Shared Google Sheet + Instant Shareable URL Hash) ---
+// Optional: Paste your deployed Google Apps Script Web App URL below before uploading to Netlify/GitHub Pages
+// so every teammate connects automatically without any setup!
+const DEFAULT_CLOUD_SYNC_URL = "https://script.google.com/macros/s/AKfycbwxMiSdPqUQa4JwVsR4XLXNBQrcWrA-IqLN-2OkGPn5WTeE8REon6nFTkRHCiwPwKum/exec";
+
+const CLOUD_URL_KEY = 'cuert_5s_cloud_url';
+const CLOUD_USER_KEY = 'cuert_5s_cloud_user';
+let cloudUrl = DEFAULT_CLOUD_SYNC_URL;
+let cloudUser = 'Team Member';
+let lastCloudRev = '';
+let isPushingCloud = false;
+
+function loadCloudSettings() {
+  try {
+    const savedUrl = localStorage.getItem(CLOUD_URL_KEY);
+    if (savedUrl) cloudUrl = savedUrl;
+    const savedUser = localStorage.getItem(CLOUD_USER_KEY);
+    if (savedUser) cloudUser = savedUser;
+  } catch (e) {}
+  updateCloudBadge();
+}
+
+function updateCloudBadge(statusText = null, online = null) {
+  const dot = document.getElementById('cloudDot');
+  const txt = document.getElementById('cloudText');
+  if (!dot || !txt) return;
+  if (online === true) {
+    dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+    txt.textContent = statusText || '☁️ Live Team Sync';
+  } else if (online === false) {
+    dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+    txt.textContent = statusText || '☁️ Sync Retry...';
+  } else if (cloudUrl) {
+    dot.className = 'w-2 h-2 rounded-full bg-sky-400';
+    txt.textContent = '☁️ Connecting...';
+  } else {
+    dot.className = 'w-2 h-2 rounded-full bg-slate-400';
+    txt.textContent = '☁️ Cloud Sync: Local';
+  }
+}
+
+async function pullFromCloud(silent = false) {
+  if (!cloudUrl) return;
+  try {
+    const res = await fetch(cloudUrl + (cloudUrl.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (Array.isArray(data.items) && data.items.length > 0) {
+      const rev = String(data.updatedAt || '') + '_' + data.items.length;
+      if (rev !== lastCloudRev || !silent) {
+        state.items = data.items;
+        lastCloudRev = rev;
+        _origSaveStateOnline();
+        renderAll();
+        if (!silent) showToast(`☁️ Synced ${data.items.length} items from team sheet`);
+      }
+      const meta = document.getElementById('cloudLastMeta');
+      if (meta) {
+        meta.textContent = `Connected! Last updated: ${data.updatedAt || 'Just now'} by ${data.updatedBy || 'Team'}`;
+      }
+      updateCloudBadge('☁️ Live Team Sync', true);
+    }
+  } catch (err) {
+    updateCloudBadge('☁️ Sync Offline', false);
+    if (!silent) showToast('⚠️ Could not reach Google Sheet Web App URL. Check deployment permissions.');
+  }
+}
+
+async function pushToCloud() {
+  if (!cloudUrl) return;
+  isPushingCloud = true;
+  updateCloudBadge('☁️ Saving...', true);
+  try {
+    const payload = {
+      updatedBy: cloudUser || 'Team Member',
+      updatedAt: new Date().toISOString(),
+      items: state.items
+    };
+    const res = await fetch(cloudUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      const d = await res.json().catch(() => ({}));
+      lastCloudRev = String(d.updatedAt || payload.updatedAt) + '_' + state.items.length;
+      updateCloudBadge('☁️ Live Team Sync', true);
+    }
+  } catch (err) {
+    updateCloudBadge('☁️ Sync Error', false);
+  } finally {
+    setTimeout(() => { isPushingCloud = false; }, 1200);
+  }
+}
+
+const _origSaveStateOnline = saveState;
+saveState = function() {
+  _origSaveStateOnline();
+  if (cloudUrl) pushToCloud();
+};
+
+// Shareable URL Snapshot (works with zero backend!)
+function buildShareUrl() {
+  const compact = state.items.map(it => [it.id, it.location, it.en, it.ar, it.team, it.qty, it.status, it.weightClass, it.slots, it.note || '']);
+  const jsonStr = JSON.stringify(compact);
+  const bytes = new TextEncoder().encode(jsonStr);
+  let bin = '';
+  bytes.forEach(b => bin += String.fromCharCode(b));
+  const b64 = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const base = window.location.href.split('#')[0];
+  return `${base}#layout=${b64}`;
+}
+
+function tryLoadFromUrlHash() {
+  try {
+    if (!window.location.hash.startsWith('#layout=')) return false;
+    let b64 = window.location.hash.slice('#layout='.length).replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const arr = JSON.parse(new TextDecoder().decode(bytes));
+    if (Array.isArray(arr) && arr.length > 0) {
+      state.items = arr.map(r => ({
+        id: r[0], location: r[1], en: r[2], ar: r[3], team: r[4],
+        qty: r[5], status: r[6], weightClass: r[7], slots: r[8], note: r[9] || ''
+      }));
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+function copyTextFallback(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text).catch(() => {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    });
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
+  return Promise.resolve();
+}
+
+window.addEventListener('load', () => {
+  const loadedHash = tryLoadFromUrlHash();
+  if (loadedHash) {
+    renderAll();
+    showToast('🔗 Loaded shared workshop layout from link!');
+  }
+  loadCloudSettings();
+  if (cloudUrl) {
+    pullFromCloud(true);
+  }
+
+  setInterval(() => {
+    if (cloudUrl && !isPushingCloud) pullFromCloud(true);
+  }, 5000);
+
+  document.getElementById('btnCloudSync').addEventListener('click', () => {
+    document.getElementById('cloudUrlInput').value = cloudUrl;
+    document.getElementById('cloudUserInput').value = cloudUser;
+    document.getElementById('cloudModal').classList.remove('hidden');
+  });
+  document.getElementById('closeCloudModal').addEventListener('click', () => {
+    document.getElementById('cloudModal').classList.add('hidden');
+  });
+  document.getElementById('btnCloudSave').addEventListener('click', async () => {
+    cloudUrl = document.getElementById('cloudUrlInput').value.trim();
+    cloudUser = document.getElementById('cloudUserInput').value.trim() || 'Team Member';
+    try {
+      localStorage.setItem(CLOUD_URL_KEY, cloudUrl);
+      localStorage.setItem(CLOUD_USER_KEY, cloudUser);
+    } catch (e) {}
+    document.getElementById('cloudModal').classList.add('hidden');
+    if (cloudUrl) {
+      updateCloudBadge();
+      await pullFromCloud(false);
+    } else {
+      updateCloudBadge();
+      showToast('Switched to Local Mode');
+    }
+  });
+  document.getElementById('btnCloudPullNow').addEventListener('click', () => pullFromCloud(false));
+  document.getElementById('btnCloudDisconnect').addEventListener('click', () => {
+    cloudUrl = '';
+    try { localStorage.removeItem(CLOUD_URL_KEY); } catch (e) {}
+    document.getElementById('cloudUrlInput').value = '';
+    document.getElementById('cloudModal').classList.add('hidden');
+    updateCloudBadge();
+    showToast('Disconnected from Cloud Sync (Local Mode)');
+  });
+
+  document.getElementById('btnShareLink').addEventListener('click', () => {
+    if (cloudUrl) {
+      const url = window.location.href.split('#')[0];
+      copyTextFallback(url).then(() => showToast('🔗 Copied live team link (synced with Google Sheet)!'));
+    } else {
+      const shareUrl = buildShareUrl();
+      copyTextFallback(shareUrl).then(() => showToast('🔗 Copied shareable snapshot link! Send it on WhatsApp/Slack.'));
+    }
+  });
+});
+
+</script>
+</body>
+</html>
