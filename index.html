@@ -1372,7 +1372,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const loc = state.locations.find(l => l.code === code);
     if (!loc) return;
     loc.team = e.target.value;
-    saveState();
+    saveState(true);
     renderAll();
     const lbl = (TEAM_META[loc.team] || TEAM_META.GEN).name;
     showToast(`🎨 Updated ${code} color → ${loc.team} (${lbl})`);
@@ -1483,6 +1483,7 @@ let cloudUrl = DEFAULT_CLOUD_SYNC_URL;
 let cloudUser = 'Team Member';
 let lastCloudRev = '';
 let isPushingCloud = false;
+let lastPushFinishedAt = 0;
 
 function loadCloudSettings() {
   try {
@@ -1514,14 +1515,18 @@ function updateCloudBadge(statusText = null, online = null) {
 }
 
 async function pullFromCloud(silent = false) {
-  if (!cloudUrl) return;
+  if (!cloudUrl || isPushingCloud) return;
+  if (silent && (Date.now() - lastPushFinishedAt) < 4500) return;
   try {
-    const res = await fetch(cloudUrl + (cloudUrl.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+    const res = await fetch(cloudUrl + (cloudUrl.includes('?') ? '&' : '?') + 't=' + Date.now(), {
+      cache: 'no-store',
+      redirect: 'follow'
+    });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (Array.isArray(data.items) && data.items.length > 0) {
-      const teamsHash = data.locationTeams ? JSON.stringify(data.locationTeams) : '';
-      const rev = String(data.updatedAt || '') + '_' + data.items.length + '_' + teamsHash.length;
+      const teamsHash = data.locationTeams ? JSON.stringify(data.locationTeams) : '{}';
+      const rev = String(data.updatedAt || '') + '|' + data.items.length + '|' + teamsHash;
       if (rev !== lastCloudRev || !silent) {
         state.items = data.items;
         if (data.locationTeams && typeof data.locationTeams === 'object') {
@@ -1532,7 +1537,7 @@ async function pullFromCloud(silent = false) {
         lastCloudRev = rev;
         _origSaveStateOnline();
         renderAll();
-        if (!silent) showToast(`☁️ Synced ${data.items.length} items & shelf colors from team sheet`);
+        if (!silent) showToast(`☁️ Synced ${data.items.length} items & shelf colors`);
       }
       const meta = document.getElementById('cloudLastMeta');
       if (meta) {
@@ -1542,11 +1547,11 @@ async function pullFromCloud(silent = false) {
     }
   } catch (err) {
     updateCloudBadge('☁️ Sync Offline', false);
-    if (!silent) showToast('⚠️ Could not reach Google Sheet Web App URL. Check deployment permissions.');
+    if (!silent) showToast('⚠️ Could not reach Google Sheet Web App URL.');
   }
 }
 
-async function pushToCloud() {
+async function pushToCloud(teamsOnly = false) {
   if (!cloudUrl) return;
   isPushingCloud = true;
   updateCloudBadge('☁️ Saving...', true);
@@ -1554,32 +1559,33 @@ async function pushToCloud() {
     const locationTeams = {};
     state.locations.forEach(l => { locationTeams[l.code] = l.team; });
     const payload = {
+      action: teamsOnly ? 'saveTeams' : 'saveAll',
       updatedBy: cloudUser || 'Team Member',
       updatedAt: new Date().toISOString(),
-      items: state.items,
+      items: teamsOnly ? undefined : state.items,
       locationTeams
     };
     const res = await fetch(cloudUrl, {
       method: 'POST',
+      redirect: 'follow',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload)
     });
-    if (res.ok) {
-      const d = await res.json().catch(() => ({}));
-      lastCloudRev = String(d.updatedAt || payload.updatedAt) + '_' + state.items.length + '_' + JSON.stringify(locationTeams).length;
-      updateCloudBadge('☁️ Live Team Sync', true);
-    }
+    const d = await res.json().catch(() => ({}));
+    lastCloudRev = String(d.updatedAt || payload.updatedAt) + '|' + state.items.length + '|' + JSON.stringify(locationTeams);
+    updateCloudBadge('☁️ Live Team Sync', true);
   } catch (err) {
     updateCloudBadge('☁️ Sync Error', false);
   } finally {
-    setTimeout(() => { isPushingCloud = false; }, 1200);
+    lastPushFinishedAt = Date.now();
+    isPushingCloud = false;
   }
 }
 
 const _origSaveStateOnline = saveState;
-saveState = function() {
+saveState = function(teamsOnly = false) {
   _origSaveStateOnline();
-  if (cloudUrl) pushToCloud();
+  if (cloudUrl) pushToCloud(teamsOnly);
 };
 
 // Shareable URL Snapshot (works with zero backend!)
